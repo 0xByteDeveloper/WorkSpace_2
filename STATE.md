@@ -28,7 +28,14 @@
 1. **Faz-4 kanıtı (R2/R3 emulator)**: `src/emulator/livestep.cpp`'de koşu profili
    yaz — MOB Δk=0x8a231d78, REGPATCH @~128M talimat, bütçe 200M; beklenen: EBX
    0xf3faa6e0→0x79d9bb98, "File corrupted" erişimi HİÇ. (V493 k4 koşusunun C++ tekrarı.)
-   Zorluk: minihost-ret el-sıkışması (0x042bb869 bölgesi) bellek görüntüsüne eşlenmeli.
+   **BU OTURUMDA ÖLÇÜLEN GERÇEK DURUM**: motor çalışıyor (görüntü kurulumu + yumuşak
+   bellek + EBX izleme + REGPATCH makinesi hazır); MOB EP'den koşu **168.579 talimat**
+   sonra API-null üzerinden doğal-sona ulaşıyor (ret → adres 0). KALAN İŞ: **shim
+   katmanı** — 0x400000 bölgesine minihost-ret sayfaları (V493 el-sıkışma noktası
+   0x042bb869) + import çözümleme yollarına sahte dönüş değerleri. Python
+   emulatu.py'nin 'sahte shim değerleri' bölümü (legacy/python/vmp394/emulatu.py)
+   buradaki şablondur. LivestepAyar.null_sayfa_ac=true ile null-okuma devam
+   modu zaten eklendi (deterministik LCG dolgu — Ö59 çoklu-yol disiplini).
 2. **KozCRC tam tablo çözümü**: 0x4236ed tablosunun kayıt-alan yerleşimi (kayıp
    koz_crc_kesif.py'nin yaptığı): 4 kayıt × alan düzeni + ROL7 zincirinin yazım
    yönü. Elinde kanıt: V524/V525 çifti + δ-rotasyon özelliği + vmp_crc32 (doğrulanmış).

@@ -32,6 +32,13 @@ struct LivestepMotor::Impl {
     uint32_t son_ebx = 0;
     bool regpatch_uygulandi = false;
 
+    // yumuşak bellek (Python emulatu.py 'yumusak' modu): haritalanmamış
+    // erişimde sayfa anında açılır — koşu durmaz (V493 uzun koşuların şartı)
+    bool yumusak_bellek = true;
+    uint64_t yumusak_sayfa = 0;
+    uint64_t null_yakin_isabet = 0;
+    uint64_t son_hata_adresi = 0;
+
     ~Impl() {
         if (uc) uc_close(uc);
     }
@@ -97,6 +104,40 @@ static bool uc_mem_hook(uc_engine* uc, int tur, uint64_t adres, int boyut,
     return true;
 }
 
+// yumuşak bellek hook'u: haritalanmamış erişimde sayfayı aç ve devam et
+static bool uc_mem_unmapped_hook(uc_engine* uc, int tur, uint64_t adres,
+                                 int boyut, int64_t deger, void* kullaniciveri) {
+    auto* impl = static_cast<LivestepMotor::Impl*>(kullaniciveri);
+    (void)tur;
+    (void)boyut;
+    (void)deger;
+    if (!impl->yumusak_bellek) return false;
+    if (adres < 0x10000) {          // null-yakını
+        ++impl->null_yakin_isabet;
+        impl->son_hata_adresi = adres;
+        if (!impl->ayar.null_sayfa_ac) return false;
+        // null sayfasını deterministik dolguyla aç (shim'siz devam)
+    }
+    uint64_t sayfa = adres & ~0xFFFULL;
+    uc_err e = uc_mem_map(uc, sayfa, 0x1000, UC_PROT_ALL);
+    if (e == UC_ERR_OK) {
+        // deterministik dolgu (LCG) — koşu-koşu tekrarlanabilir;
+        // çoklu-yol uzlaşımı için tohum ayarla (Ö59 disiplini)
+        uint32_t durum = uint32_t(sayfa) ^ 0x9E3779B9u;
+        uint8_t dolgu[0x1000];
+        for (size_t i = 0; i < 0x1000; i += 4) {
+            durum = durum * 1664525u + 1013904223u;
+            dolgu[i] = uint8_t(durum);
+            dolgu[i + 1] = uint8_t(durum >> 8);
+            dolgu[i + 2] = uint8_t(durum >> 16);
+            dolgu[i + 3] = uint8_t(durum >> 24);
+        }
+        uc_mem_write(uc, sayfa, dolgu, 0x1000);
+        ++impl->yumusak_sayfa;
+    }
+    return true;  // erişimi yeniden dene — artık haritalı
+}
+
 LivestepMotor::LivestepMotor() : impl_(new Impl) {}
 LivestepMotor::~LivestepMotor() { delete impl_; }
 
@@ -156,11 +197,13 @@ LivestepSonuc LivestepMotor::kos(const LivestepAyar& ayar) {
     impl_->regpatch_uygulandi = false;
     impl_->sonuc = &s;
 
-    uc_hook h_kod, h_mem;
+    uc_hook h_kod, h_mem, h_unmapped;
     uc_hook_add(impl_->uc, &h_kod, UC_HOOK_CODE, (void*)uc_kod_hook, impl_, 1, 0);
     if (!ayar.gozlec_va.empty())
         uc_hook_add(impl_->uc, &h_mem, UC_HOOK_MEM_READ,
                     (void*)uc_mem_hook, impl_, 1, 0);
+    uc_hook_add(impl_->uc, &h_unmapped, UC_HOOK_MEM_UNMAPPED,
+                (void*)uc_mem_unmapped_hook, impl_, 1, 0);
 
     uint32_t giris = impl_->image_base + ayar.giris_rva;
     uint32_t esp = 0x00280000;
@@ -179,7 +222,11 @@ LivestepSonuc LivestepMotor::kos(const LivestepAyar& ayar) {
     s.ebx_evrimi.push_back({s.talimat_sayisi, ebx});
     s.notlar = "Unicorn 2.x livestep · V493 k4/s4 disiplini · REGPATCH=" +
                (ayar.regpatch_var ? "açık (Δk=" + hex0x(ayar.delta_k) + ")"
-                                  : std::string("kapalı"));
+                                  : std::string("kapalı")) +
+               " · yumuşak sayfa " + std::to_string(impl_->yumusak_sayfa) +
+               " · null-yakını " +
+               std::to_string(impl_->null_yakin_isabet) +
+               " · son hata adresi " + hex0x(impl_->son_hata_adresi);
     return s;
 }
 

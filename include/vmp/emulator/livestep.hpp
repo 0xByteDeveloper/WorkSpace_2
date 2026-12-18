@@ -53,6 +53,9 @@ struct LivestepAyar {
     std::vector<std::pair<uint32_t, std::string>> gozlec_va;  // (va, etiket)
     // EBX izleme örnekleme sıklığı (talimat)
     uint64_t ebx_ornekleme = 1 << 20;
+    // null-yakını erişimde sayfa aç (shim'siz uzun koşular için; Python
+    // emulatu 'rastgele_doldur' disiplininin deterministik karşılığı)
+    bool null_sayfa_ac = false;
 };
 
 /// Bellek görüntüsü kur: PE bölümleri + decode akışları + yığın.

@@ -47,12 +47,16 @@ struct BoruSonuc {
     bool altin_esit = false;
     std::string altin_durum;
     bool fullunpack_uretildi = false;
+    bool fullunpack_v2_uretildi = false;
     bool fullunpack_v3_uretildi = false;
+    long v2_text_fark_once = 0;
+    long v2_text_fark_sonra = 0;
 };
 
 /// Ana boru hattı: dosya → teşhis → aç. Kanıt-izli, kum havuzlu.
 BoruSonuc boru_hatti(const std::string& girdi_yolu, const Asamalar& asamalar,
                      const KB& kb, const std::string& cikti_koku,
-                     bool oep_duzurt_istegi = false);
+                     bool oep_duzurt_istegi = false,
+                     const std::string& referans_yolu = "");
 
 }  // namespace vmp

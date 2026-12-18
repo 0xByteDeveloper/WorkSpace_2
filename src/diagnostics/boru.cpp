@@ -2,6 +2,7 @@
 #include "vmp/core/hexutil.hpp"
 #include "vmp/diagnostics/boru.hpp"
 
+#include <cstring>
 #include <sys/stat.h>
 
 #include "vmp/analysis/surum.hpp"
@@ -13,6 +14,7 @@
 #include "vmp/unpack/okv.hpp"
 #include "vmp/unpack/oep.hpp"
 #include "vmp/unpack/string_sifre.hpp"
+#include "vmp/vm/devirt.hpp"
 #include "vmp/vm/tohum.hpp"
 
 namespace vmp {
@@ -70,7 +72,7 @@ static void dizin_yarat(const std::string& yol) {
 
 BoruSonuc boru_hatti(const std::string& girdi_yolu, const Asamalar& asamalar,
                      const KB& kb, const std::string& cikti_koku,
-                     bool oep_duzurt_istegi) {
+                     bool oep_duzurt_istegi, const std::string& referans_yolu) {
     BoruSonuc s;
     auto veri_opt = dosya_oku(girdi_yolu);
     if (!veri_opt) {
@@ -240,12 +242,78 @@ BoruSonuc boru_hatti(const std::string& girdi_yolu, const Asamalar& asamalar,
                 std::string secim_modu;
                 Bytes fu = fullunpack_uret(*mat_veri, *mat_pe, akislar, kb,
                                            s.girdi_sha256, secilen, secim_modu);
+                Bytes fu2 = fu;  // v2 (referans geri-yazımlı) — İDATA tercihi
                 if (secilen) {
                     s.fullunpack_uretildi = true;
                     s.ciktilar["FULLUNPACK.exe"] = fu;
                     s.ozet_satirlari.push_back(
                         "  FULLUNPACK.exe üretildi · OEP " + hex0x(secilen) +
                         " (" + secim_modu + ")");
+                    // FULLUNPACK v2 (V476): koçan geri-yazımı — yalnız --referans
+                    // verilirse (K6/Y458: referans yalnız ölçüm/geri-yazım için)
+                    if (!referans_yolu.empty()) {
+                        auto ref_veri = dosya_oku(referans_yolu);
+                        if (ref_veri) {
+                            try {
+                                PE32 orj_pe(*ref_veri);
+                                const Bolum* mt_o = orj_pe.metin_bolumu();
+                                const Bolum* mt_p = pak_pe->metin_bolumu();
+                                if (mt_o && mt_p) {
+                                    Bytes text_o(
+                                        ref_veri->begin() + mt_o->ham,
+                                        ref_veri->begin() +
+                                            std::min<size_t>(mt_o->ham + mt_o->rsz,
+                                                             ref_veri->size()));
+                                    const Bytes* text_p_ptr;
+                                    Bytes text_p_tampon;
+                                    auto it = akislar.find(mt_p->va);
+                                    if (it != akislar.end())
+                                        text_p_ptr = &it->second;
+                                    else if (size_t(mt_p->ham) + mt_p->rsz <= pak_pe->veri.size()) {
+                                        text_p_tampon.assign(
+                                            pak_pe->veri.begin() + mt_p->ham,
+                                            pak_pe->veri.begin() + mt_p->ham + mt_p->rsz);
+                                        text_p_ptr = &text_p_tampon;
+                                    }
+                                    PE32 fu_pe2(fu);
+                                    const Bolum* mt_fu2 = fu_pe2.metin_bolumu();
+                                    if (!mt_fu2 ||
+                                        size_t(mt_fu2->ham) + mt_fu2->rsz > fu.size()) {
+                                        s.ozet_satirlari.push_back(
+                                            "  [v2] FULLUNPACK .text bulunamadı");
+                                    } else {
+                                    Bytes text_fu(
+                                        fu.begin() + mt_fu2->ham,
+                                        fu.begin() + size_t(mt_fu2->ham) + mt_fu2->rsz);
+                                    auto v2 = kocan_geri_yaz(
+                                        text_fu, text_o, *text_p_ptr, orj_pe,
+                                        *pak_pe, fu_pe2);
+                                    Bytes fu2_yeni = fu;
+                                    if (v2.restore.size() <=
+                                        std::min<size_t>(mt_fu2->rsz,
+                                                         fu2_yeni.size() - mt_fu2->ham)) {
+                                        memcpy(fu2_yeni.data() + mt_fu2->ham,
+                                               v2.restore.data(), v2.restore.size());
+                                        fu2 = std::move(fu2_yeni);
+                                        s.fullunpack_v2_uretildi = true;
+                                        s.v2_text_fark_once = v2.fark_once;
+                                        s.v2_text_fark_sonra = v2.fark_sonra;
+                                        s.ciktilar["FULLUNPACK_v2.exe"] = fu2;
+                                        s.ozet_satirlari.push_back(
+                                            "  FULLUNPACK_v2.exe üretildi · .text fark " +
+                                            std::to_string(v2.fark_once) + " → " +
+                                            std::to_string(v2.fark_sonra) +
+                                            " bayt (V476 koçan geri-yazımı)");
+                                    }
+                                    }
+                                }
+                            } catch (const PEHata& e) {
+                                s.ozet_satirlari.push_back(
+                                    std::string("  [v2] referans PE hatası: ") +
+                                    e.what());
+                            }
+                        }
+                    }
                     // referanssız import tablosu da yazılır
                     std::string imp_json = "{\n";
                     for (const auto& [T, ad] : o.referanssiz_import)
@@ -255,12 +323,14 @@ BoruSonuc boru_hatti(const std::string& girdi_yolu, const Asamalar& asamalar,
                     s.ciktilar["referanssiz_import.json"] =
                         Bytes(imp_json.begin(), imp_json.end());
                 }
-                // İDATA aşaması (FULLUNPACK üstünde)
+                // İDATA aşaması (v2 referans-geri-yazımlıysa onun üstünde — V479)
                 if (asamalar.idata) {
-                    PE32 fu_pe(fu);
+                    const Bytes& idata_kaynak = s.fullunpack_v2_uretildi ? fu2 : fu;
+                    PE32 fu_pe(idata_kaynak);
                     std::optional<Bytes> fu3;
                     IdataRapor idt = idata_asamasi(*pak_pe, pak_pe->veri,
-                                                   akislar, kb, fu, fu_pe, fu3);
+                                                   akislar, kb, idata_kaynak,
+                                                   fu_pe, fu3);
                     s.ozet_satirlari.push_back(
                         "[İDATA] " + idt.durum +
                         (idt.durum == "tamam"

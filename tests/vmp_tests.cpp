@@ -19,6 +19,7 @@
 #include "vmp/unpack/import.hpp"
 #include "vmp/unpack/integrity.hpp"
 #include "vmp/unpack/lzma.hpp"
+#include "vmp/vm/devirt.hpp"
 #include "vmp/vm/tohum.hpp"
 #include "vmp/vm/x86mini.hpp"
 
@@ -476,6 +477,44 @@ static void entegrasyon(const std::string& kok, const KB& kb) {
     }
     // R6: delta-k (birim testte kapsandı — burada bilgi amaçlı)
     printf("[entegrasyon] R6 Δk — birim testte kapsandı\n");
+
+    // R7: IMGUIM çifti — koçan geri-yazımı (V476: 2284 → 53) + İDATA v2
+    printf("[entegrasyon] R7 IMGUIM çift koçan geri-yazımı…\n");
+    {
+        std::string pak_y = fx + "/ImguimDemo.vmp.exe";
+        std::string orj_y = fx + "/ImguimDemo.exe";
+        if (fs::exists(pak_y) && fs::exists(orj_y)) {
+            auto pak = dosya_oku(pak_y);
+            auto orjv = dosya_oku(orj_y);
+            PE32 pak_pe(*pak), orj_pe(*orjv);
+            LzmaDetay detay;
+            auto akislar = lzma_asamasi(pak_pe, kb, detay);
+            const Bolum* mt_o = orj_pe.metin_bolumu();
+            const Bolum* mt_p = pak_pe.metin_bolumu();
+            Bytes text_o(orjv->begin() + mt_o->ham,
+                         orjv->begin() + mt_o->ham + mt_o->rsz);
+            auto it = akislar.find(mt_p->va);
+            if (it != akislar.end() && mt_o) {
+                auto v2 = kocan_geri_yaz(it->second, text_o, it->second,
+                                         orj_pe, pak_pe, pak_pe);
+                printf("  .text fark: %ld → %ld · kapanan %d\n",
+                       v2.fark_once, v2.fark_sonra, v2.kapanan);
+                KONTROL(v2.fark_once == 2284,
+                        "R7a fark_once=2284 (altin.yaml text_dif_sabitleri)");
+                KONTROL(v2.fark_sonra == 53,
+                        "R7b fark_sonra=53 (V476: %0,007 — Python ile birebir)");
+                KONTROL(v2.kapanan == 408, "R7c 408 koçan kapandı (V473-3)");
+                // IAT slot tablosu (Ö53): gerçek API adları
+                auto iat = iat_slot_tablosu(orj_pe);
+                KONTROL(iat.size() >= 300,
+                        "R7d IAT slot tablosu ≥300 girdi (IMGUIM ölçümü)");
+            } else {
+                printf("  akış/bölüm yok — atlandı\n");
+            }
+        } else {
+            printf("  çift fixture yok — atlandı\n");
+        }
+    }
 }
 
 int main(int argc, char** argv) {

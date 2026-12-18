@@ -42,6 +42,7 @@
    `kozcrc --duzelt` bu çözülünce V524→V525 farkını birebir üretebilmeli.
 3. **OKV 262→266 kapanışı**: K kuyruk uzatmasında (Y467 sözlük) 4 girdi farkı —
    legacy/python/vmp394/asama_okv.py ile çift koşu + fark analizi.
+   (NOT: kocan_geri_yaz/v2 portu artık TAMAM — R7 testi, madde 5'e geçti.)
 4. **Tohum 824→825**: IMGUIM'de 1 site farkı — yürüyüş kararlarında kenar durumu.
 5. **İDATA isim 5/10**: yuva eşleştirmede grup/dizi sayısı farkı (10 yuva ama 2 dizi
    beklentisi) — V479'da 18 dizi ölçülmüştü; gruplama eşiğini gözden geçir.
@@ -58,12 +59,14 @@
 | OKV import girdisi | 262 | 266 | K-kuyruk uzatma farkı — madde 3 |
 | Tohum site (IMGUIM) | 824 | 825 | madde 4 |
 | Tohum site (MOB) | 2970 | 2970 | BİREBİR ✓ |
-| İDATA yuva/isim | 10/5 | 168/168 kabul | V479 koşusu FULLUNPACK_v2 (koçan geri-yazımlı) üstünde — v2 aşaması (kocan_geri_yaz) port edilmeli |
+| İDATA yuva/isim | 186/164 (v2 üstünde) | 168/168 kabul | yuva kümeleme eşiği farkı — madde 5 (v2 portu TAMAM) |
 | KozCRC tablo düzeni | ROL7+gözlem | tam çözüm | koz_crc_kesif.py kayıp — madde 2 |
 
-NOT: `kocan_geri_yaz` (V473-3, devirt geri-yazım → .text %99,993) C++'a PORTE
-EDİLMEDİ — legacy/python/vmp394/asama_okv.py'deki `kocan_geri_yaz` + asama_devirt.py'deki
-`kocan_envanteri`/`geri_yaz` kaynağı hazır; IMGUIM_orijinal.exe fixture'ı da repoda.
+NOT: `kocan_geri_yaz` (V473-3) BU OTURUMDA PORT EDİLDİ (src/vm/devirt.cpp) ve
+KANITLANDI: R7 testi — .text fark 2284 → **53** bayt (Python V476 ile birebir),
+408 koçan kapandı, IAT slot tablosu 336 girdi (gerçek API adlarıyla).
+FULLUNPACK_v2 + İDATA-v2 zinciri çalışıyor: 186 yuva / 164 isim.
+Kalibrate edilecek: yuva kümeleme eşiği (186 vs Python 168) — madde 5.
 
 ## 4. Ortam notları
 

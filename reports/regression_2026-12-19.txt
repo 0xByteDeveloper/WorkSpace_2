@@ -20,5 +20,7 @@ vmp-suite test paketi (kök: ..)
   kayıt#0 crc(V524-içerik)=0x2f089a8a · δ-pencere 40 bayt [0x4236f5,0x42371c]
   kayıt#0 crc(ORIGINAL)=0x946bfb
 [entegrasyon] R6 Δk — birim testte kapsandı
+[entegrasyon] R7 IMGUIM çift koçan geri-yazımı…
+  .text fark: 2284 → 53 · kapanan 408
 ==========================================
-geçti: 55 · kaldı: 0
+geçti: 59 · kaldı: 0

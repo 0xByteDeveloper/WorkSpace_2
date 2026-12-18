@@ -20,7 +20,7 @@ static void yardim() {
            SURUM);
     printf("kullanım:\n");
     printf("  vmp_tool unpack <dosya> [--stage all|tespit|lzma|surum|bolum|import|oep|tohum|okv|idata|strings]\n");
-    printf("            [--oep-duzurt] [--cikti-dizin out]\n");
+    printf("            [--oep-duzurt] [--referans orijinal] [--cikti-dizin out]\n");
     printf("  vmp_tool matris [--kok <repo-kökü>]     sürüm matrisi (V471, 5 örnek)\n");
     printf("  vmp_tool kozcrc <dosya> [--tablo <hex>] [--seed <hex>] [--duzelt <çıkış>]\n");
     printf("                                          disk-CRC doğrula/yeniden-kodla (V525)\n");
@@ -31,13 +31,14 @@ static void yardim() {
 }
 
 static int komut_unpack(int argc, char** argv) {
-    std::string dosya, stage = "all", cikti = "out";
+    std::string dosya, stage = "all", cikti = "out", referans;
     bool oep_duzurt = false;
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--stage" && i + 1 < argc) stage = argv[++i];
         else if (a == "--cikti-dizin" && i + 1 < argc) cikti = argv[++i];
         else if (a == "--oep-duzurt") oep_duzurt = true;
+        else if (a == "--referans" && i + 1 < argc) referans = argv[++i];
         else if (dosya.empty()) dosya = a;
     }
     if (dosya.empty()) {
@@ -51,7 +52,7 @@ static int komut_unpack(int argc, char** argv) {
             (stage == "all") ? vmp::Asamalar::hepsi()
                              : vmp::Asamalar::yalniz(stage);
         vmp::BoruSonuc s =
-            vmp::boru_hatti(dosya, asamalar, kb, cikti, oep_duzurt);
+            vmp::boru_hatti(dosya, asamalar, kb, cikti, oep_duzurt, referans);
         printf("kum havuzu : %s/%s\n", cikti.c_str(), s.girdi_sha256.c_str());
         for (const auto& satir : s.ozet_satirlari) printf("  %s\n", satir.c_str());
         return s.hata ? 1 : 0;

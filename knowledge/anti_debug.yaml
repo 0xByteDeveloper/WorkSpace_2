@@ -1,0 +1,35 @@
+# anti_debug.yaml — 13 kontrol haritası (V526-V528 · KozDbg port dersleri)
+# Kaynak: DURUM_RAPORU_V525 §3 (ivankozlovsky.com 3.9.4 haritası) · V526-V528 koşuları
+surum: 1
+kanit_kaynagi: "V525-V528 · WOW64 debug döngüsü · ProcessCookie sahteleme"
+
+kontroller_13:
+  - "PEB BeingDebugged"
+  - "PEB NtGlobalFlag"
+  - "NtSetInformationProcess(0x28)"
+  - "TitanHide aygıtı (/dev/titanhide)"
+  - "NtQueryInformationProcess(ProcessDebugPort=7) → 0 yaz"
+  - "NtQueryInformationProcess(ProcessDebugObjectHandle=0x1E) → 0xC0000353"
+  - "NtQuerySystemInformation(KERNEL_DEBUGGER_INFORMATION)"
+  - "hardware DR kayıtları (DR0-DR7)"
+  - "NtQueryInformationProcess(ProcessCookie=0x1A)"
+  - "OutputDebugString tuzakları"
+  - "CloseHandle(INVALID_HANDLE) işaret denemesi"
+  - "int 2d / int 3 taramaları"
+  - " timing denetimleri (RDTSC deltası)"
+
+wow64_dersleri_v528:
+  ders_1: "DEBUG_EVENT kod haritası: 1=EXCEPTION, 3=CREATE_PROCESS, 6=LOAD_DLL"
+  ders_2: "WOW64 çift başlangıç-BP — asıl kurulum STATUS_WX86_BREAKPOINT 0x4000001F (DBG_NOT cevabı süreci öldürüyor)"
+  ders_3: "DR isabetleri WOW64'da 0x4000001E (WX86_SINGLE_STEP) olarak gelir"
+  ders_4: "32-bit LDR girişi: BaseDllName.Length @0x2C, Buffer @0x30"
+  ders_5: "x64 CONTEXT tamponu 16-bayt hizalı olmalı (Marshal.AllocHGlobal)"
+
+cookie_firtinasi:
+  mekanizma: "VMP stub'ı NtQueryInformationProcess(ProcessCookie=0x1A, h=0xFFFFFFFF) sorgusunu sıkı döngüde çağırıyor"
+  cozum: "0x1A doğrudan sahtelenir (başarı + cookie değeri); TF-atlatma dansı KALDIRILDI"
+
+hata_mesajlari:
+  debugger: "A debugger has been found running in your system. Please, unload it from memory and restart your program."
+  vmware: "Sorry, this application cannot run under a Virtual Machine."
+  kanit: "V527 (vlm_v527.json) + V525 (vlm_v524_t20.json) — VLM doğrulamalı ekran kanıtları"

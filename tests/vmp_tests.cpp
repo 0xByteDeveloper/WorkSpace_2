@@ -1,0 +1,515 @@
+// tests/vmp_tests.cpp — birim + entegrasyon + regresyon test paketi.
+// Karşılıkları: TEK_PROJE 163 Python testi + R1-R6 regresyon planı.
+// Kullanım: vmp_tests <repo-kökü>   (fixtures varsa entegrasyon da koşar)
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <string>
+
+#include <lzma.h>
+
+#include "vmp/analysis/surum.hpp"
+#include "vmp/analysis/tespit.hpp"
+#include "vmp/core/hexutil.hpp"
+#include "vmp/core/kb.hpp"
+#include "vmp/core/miniyaml.hpp"
+#include "vmp/diagnostics/boru.hpp"
+#include "vmp/pe/pe32.hpp"
+#include "vmp/unpack/bolum.hpp"
+#include "vmp/unpack/import.hpp"
+#include "vmp/unpack/integrity.hpp"
+#include "vmp/unpack/lzma.hpp"
+#include "vmp/vm/tohum.hpp"
+#include "vmp/vm/x86mini.hpp"
+
+static int gecen = 0, kalan = 0;
+static bool bayrak = true;
+
+#define KONTROL(kosul, mesaj)                                     \
+    do {                                                           \
+        if (kosul) {                                               \
+            ++gecen;                                               \
+        } else {                                                   \
+            ++kalan;                                               \
+            bayrak = false;                                        \
+            printf("  KALDI: %s (satır %d)\n", mesaj, __LINE__);   \
+        }                                                          \
+    } while (0)
+
+using namespace vmp;
+
+// ── yardımcılar ─────────────────────────────────────────────────────────────
+static Bytes yap(const std::string& s) { return Bytes(s.begin(), s.end()); }
+
+/// Sentetik PE32 üret (tek .text + rsz=0 bölüm).
+static Bytes sentetik_pe_uret(uint32_t text_rsz, uint32_t bos_vsz,
+                              const Bytes& ek_ham) {
+    // DOS başlığı + PE + 1 bölüm (.text ham verili) + 1 bölüm (.bos rsz=0)
+    Bytes f;
+    auto ekle16 = [&](uint16_t v) {
+        uint8_t b[2];
+        memcpy(b, &v, 2);
+        f.insert(f.end(), b, b + 2);
+    };
+    auto ekle32 = [&](uint32_t v) {
+        uint8_t b[4];
+        memcpy(b, &v, 4);
+        f.insert(f.end(), b, b + 4);
+    };
+    // MZ başlığı (0x40)
+    f.insert(f.end(), 0x40, 0);
+    f[0] = 'M';
+    f[1] = 'Z';
+    uint32_t e_lfanew = 0x40;
+    memcpy(f.data() + 0x3c, &e_lfanew, 4);
+    // PE imzası + dosya başlığı
+    f.push_back('P');
+    f.push_back('E');
+    f.push_back(0);
+    f.push_back(0);
+    uint16_t n_bolum = 2;
+    ekle16(0x014C);  // makine
+    ekle16(n_bolum);
+    ekle32(0);       // timestamp
+    ekle32(0);       // symbol table
+    ekle32(0);       // symbol sayısı
+    ekle16(0xE0);    // opt boyut
+    ekle16(0x2102);  // karakteristik: EXECUTABLE|32BIT|DLL
+    // opsiyonel başlık (0xE0)
+    size_t opt_bas = f.size();
+    f.resize(opt_bas + 0xE0, 0);   // ÖNCE genişlet — alan yazımları güvenli olsun
+    uint16_t sihirli = 0x10B;
+    memcpy(f.data() + opt_bas, &sihirli, 2);
+    uint32_t ep = 0x1000;
+    memcpy(f.data() + opt_bas + 16, &ep, 4);
+    uint32_t base = 0x10000000;
+    memcpy(f.data() + opt_bas + 28, &base, 4);
+    uint32_t hizalama = 0x200;
+    memcpy(f.data() + opt_bas + 36, &hizalama, 4);
+    // bölüm başlıkları
+    auto bolum_ekle = [&](const char* ad, uint32_t vsz, uint32_t va,
+                          uint32_t rsz, uint32_t ham) {
+        size_t o = f.size();
+        f.resize(o + 40, 0);
+        memcpy(f.data() + o, ad, strlen(ad));
+        memcpy(f.data() + o + 8, &vsz, 4);
+        memcpy(f.data() + o + 12, &va, 4);
+        memcpy(f.data() + o + 16, &rsz, 4);
+        memcpy(f.data() + o + 20, &ham, 4);
+    };
+    bolum_ekle(".text", text_rsz, 0x1000, text_rsz, 0x400);
+    bolum_ekle(".retard0", bos_vsz, 0x1000 + ((text_rsz + 0xFFF) & ~0xFFFu), 0, 0);
+    // ham veri
+    f.resize(0x400 + text_rsz, 0xCC);
+    if (!ek_ham.empty()) {
+        f.resize(0x400 + text_rsz + ek_ham.size(), 0);
+        memcpy(f.data() + 0x400 + text_rsz, ek_ham.data(), ek_ham.size());
+    }
+    return f;
+}
+
+// ── 1) mini-YAML ────────────────────────────────────────────────────────────
+static void test_miniyaml() {
+    printf("[mini-YAML]\n");
+    const char* yogun =
+        "# yorum\n"
+        "a: 5\n"
+        "ad: \"metin degeri\"\n"
+        "liste:\n"
+        "  - oge1\n"
+        "  - oge2\n"
+        "ic:\n"
+        "  x: 0x10\n"
+        "  y: 255\n";
+    std::string yol = "/tmp/vmp_test_mini.yaml";
+    FILE* fp = fopen(yol.c_str(), "w");
+    fputs(yogun, fp);
+    fclose(fp);
+    Dugum d = yaml_oku(yol);
+    KONTROL(d.al("a") && d.al("a")->sayi == 5, "a=5 tamsayı");
+    KONTROL(d.al("ad") && d.al("ad")->metin == "metin degeri", "tırnaklı dizge");
+    KONTROL(d.al("liste") && d.al("liste")->tur == Dugum::Tur::Liste &&
+                d.al("liste")->liste.size() == 2,
+            "liste 2 öge");
+    KONTROL(d.al("ic") && d.al("ic")->al("y")->sayi == 255, "iç-içe y=255");
+}
+
+// ── 2) hexutil ──────────────────────────────────────────────────────────────
+static void test_hexutil() {
+    printf("[hexutil]\n");
+    Bytes b = bayt_dizisi("5d 00 00 00 01");
+    KONTROL(b.size() == 5 && b[0] == 0x5d && b[4] == 0x01, "bayt_dizisi");
+    KONTROL(hex_int("0x9eb0") == 0x9eb0, "hex_int");
+    // crc32 boş dizi = 0
+    KONTROL(crc32_hesapla(nullptr, 0) == 0, "crc32 boş");
+    // crc32 "123456789" = 0xCBF43926 (standart vektör)
+    Bytes test = yap("123456789");
+    KONTROL(crc32_hesapla(test) == 0xCBF43926u, "crc32 standart vektör");
+    // sha256 "abc" = ba7816bf...
+    Bytes abc = yap("abc");
+    KONTROL(sha256_hex(abc) ==
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            "sha256 abc vektör");
+    // ara + rol32
+    Bytes saman = {1, 2, 3, 0x5d, 0, 0, 0, 1, 9};
+    Bytes igne = {0x5d, 0, 0, 0, 1};
+    KONTROL(ara(saman, igne) == 3, "ara buldu");
+    KONTROL(rol32(1, 7) == 0x80, "rol32");
+}
+
+// ── 3) PE32 ─────────────────────────────────────────────────────────────────
+static void test_pe32() {
+    printf("[pe32]\n");
+    Bytes pe = sentetik_pe_uret(0x400, 0x2000, {});
+    try {
+        PE32 p(pe);
+        KONTROL(p.dll, "DLL bayrağı");
+        KONTROL(p.ep_rva == 0x1000, "EP RVA");
+        KONTROL(p.bolumler.size() == 2, "2 bölüm");
+        KONTROL(p.rva_ham(0x1000).value_or(0) == 0x400, "rva→ham");
+        KONTROL(p.rsz0_bolumler().size() == 1, "rsz0 bölümü");
+        KONTROL(std::string(p.bolumler[1].ad) == ".retard0", "bölüm adı");
+    } catch (const PEHata& e) {
+        KONTROL(false, e.what());
+    }
+}
+
+// ── 4) x86mini ──────────────────────────────────────────────────────────────
+static void test_x86mini() {
+    printf("[x86mini]\n");
+    using namespace vmp::x86mini;
+    {
+        // push ebp (0x55)
+        Bytes tek = {0x55};
+        Cozum z = coz_hizli(tek, 0, 0x1000);
+        KONTROL(z.tur == 9 && z.a.sayi == EBP, "push ebp");
+    }
+    {
+        // push ebp; ret (55 C3) — kuyruk terminali deseni
+        Bytes b = {0x55, 0xC3};
+        Cozum z = coz_hizli(b, 0, 0x1000);
+        KONTROL(z.tur == 9 && z.boyut == 1, "push ebp;ret ilk bayt");
+    }
+    {
+        // xor ebx, esi (31 F3 → xor r/m32=r3, r32=r6) → dst=ebx src=esi
+        Bytes b = {0x31, 0xF3};
+        Cozum z = coz_hizli(b, 0, 0x1000);
+        KONTROL(z.tur == 2 && z.a.sayi == EBX && z.b.sayi == ESI, "xor ebx,esi evrim");
+    }
+    {
+        // xor esi, ebx (31 DE → dst=r6, src=r3) → karışım
+        Bytes b = {0x31, 0xDE};
+        Cozum z = coz_hizli(b, 0, 0x1000);
+        KONTROL(z.tur == 2 && z.a.sayi == ESI && z.b.sayi == EBX, "xor esi,ebx karışım");
+    }
+    {
+        // add ebp, esi (01 F5 → dst=r5 ebp, src=r6)
+        Bytes b = {0x01, 0xF5};
+        Cozum z = coz_hizli(b, 0, 0x1000);
+        KONTROL(z.tur == 3 && z.a.sayi == ESI, "add ebp,esi dispatch sonu");
+    }
+    {
+        // mov eax, dword [esi] (8B 06)
+        Bytes b = {0x8B, 0x06};
+        Cozum z = coz_hizli(b, 0, 0x1000);
+        KONTROL(z.tur == 1 && z.a.sayi == EAX && z.b.sayi == 0, "mov eax,[esi] yükleme");
+    }
+    {
+        // mov eax, dword [edi] (8B 07)
+        Bytes b = {0x8B, 0x07};
+        Cozum z = coz_hizli(b, 0, 0x1000);
+        KONTROL(z.tur == 1 && z.b.sayi == 1, "mov eax,[edi]");
+    }
+    {
+        // jmp rel32 (E9 xx xx xx xx)
+        Bytes b = {0xE9, 0x10, 0x00, 0x00, 0x00};
+        Cozum z = coz_hizli(b, 0, 0x1000);
+        KONTROL(z.tur == 4 && z.a.sayi == int(0x1000 + 5 + 0x10), "jmp rel32 mutlak");
+    }
+    {
+        // jmp ebp (FF E5)
+        Bytes b = {0xFF, 0xE5};
+        Cozum z = coz_hizli(b, 0, 0x1000);
+        KONTROL(z.tur == 10, "jmp ebp terminal");
+    }
+    {
+        // ret (C3)
+        Bytes b = {0xC3};
+        Cozum z = coz_hizli(b, 0, 0x1000);
+        KONTROL(z.tur == 6 && z.boyut == 1, "ret junk-geç");
+    }
+    {
+        // lodsd (AD)
+        Bytes b = {0xAD};
+        Cozum z = coz_hizli(b, 0, 0x1000);
+        KONTROL(z.tur == 14 && z.b.sayi == 0, "lodsd");
+    }
+    {
+        // lea eax, [esp] (8D 04 24)
+        Bytes b = {0x8D, 0x04, 0x24};
+        Cozum z = coz_hizli(b, 0, 0x1000);
+        KONTROL(z.tur == 12 && z.a.sayi == EAX && z.b.metin == "[esp]", "lea eax,[esp]");
+    }
+    {
+        // cmp esi, esp (39 E6 → a=r6, b=r4)
+        Bytes b = {0x39, 0xE6};
+        Cozum z = coz_hizli(b, 0, 0x1000);
+        KONTROL(z.tur == 11 && z.a.sayi == ESI && z.b.sayi == ESP, "cmp esi,esp");
+    }
+    {
+        // jae rel8 (73 xx) — koşul 0x3
+        Bytes b = {0x73, 0x08};
+        Cozum z = coz_hizli(b, 0, 0x1000);
+        KONTROL(z.tur == 5 && z.b.sayi == 0x3 && z.a.sayi == int(0x1000 + 2 + 8),
+                "jae rel8");
+    }
+}
+
+// ── 5) Y17 known-plaintext ─────────────────────────────────────────────────
+static void test_y17() {
+    printf("[y17]\n");
+    // anahtar üret + şifrele
+    uint32_t key = 0x7114E936u;
+    std::string acik = "api-ms-win-crt-runtime-l1-1-0.dll";  // 30 bayt
+    Bytes buf(0x100, 0xAA);
+    size_t konum = 0x40;
+    for (size_t i = 0; i < acik.size(); ++i)
+        buf[konum + i] = uint8_t(acik[i] ^ ((rol32(key, unsigned(i)) + i) & 0xFF));
+    auto bulgular = y17_saldiri_4dilim(buf, yap(acik), 1);
+    KONTROL(bulgular.size() == 1 && bulgular[0].key == key &&
+                bulgular[0].konum == konum,
+            "4-dilim saldırı anahtarı buldu");
+}
+
+// ── 6) KozCRC ───────────────────────────────────────────────────────────────
+static void test_kozcrc() {
+    printf("[kozcrc]\n");
+    // sentetik dosya: 4 kayıt + tablo
+    Bytes dosya(0x4000, 0x41);
+    uint32_t seed = 0x66d152a1;
+    struct Kayit { uint32_t ofset, boyut; };
+    Kayit kayitlar[4] = {{0x120, 0x1000}, {0x1200, 0x800},
+                         {0x2000, 0x400}, {0x2400, 0x1000}};
+    uint32_t tablo_ofset = 0x3800;
+    {
+        uint32_t k = seed;
+        for (int i = 0; i < 4; ++i) {
+            uint32_t crc = vmp_crc32(dosya.data() + kayitlar[i].ofset,
+                                      kayitlar[i].boyut);
+            uint32_t sakli = crc ^ k;
+            memcpy(dosya.data() + tablo_ofset + size_t(i) * 12,
+                   &kayitlar[i].ofset, 4);
+            memcpy(dosya.data() + tablo_ofset + size_t(i) * 12 + 4,
+                   &kayitlar[i].boyut, 4);
+            memcpy(dosya.data() + tablo_ofset + size_t(i) * 12 + 8, &sakli, 4);
+            k = rol32(k ^ sakli, 7);
+        }
+    }
+    auto rapor = kozcrc_dogrula(dosya, tablo_ofset, seed);
+    KONTROL(rapor.tablo_bulundu && rapor.eslesen == 4 && rapor.toplam == 4,
+            "sentetik tablo 4/4 doğrulandı");
+    // bozulma: 1 bayt değiştir → kayıt#0 bozulmalı
+    dosya[0x500] ^= 0xFF;
+    auto bozuk = kozcrc_dogrula(dosya, tablo_ofset, seed);
+    KONTROL(bozuk.eslesen == 3 && bozuk.eslesme[0] == 0,
+            "yamalı içerik → kayıt#0 BOZUK (negatif test)");
+    // yeniden-kodlama → tekrar 4/4
+    auto [yeni, yeni_rapor] = kozcrc_yeniden_kodla(dosya, tablo_ofset, seed);
+    auto teyit = kozcrc_dogrula(yeni, tablo_ofset, seed);
+    KONTROL(teyit.eslesen == 4, "yeniden-kodlama sonrası 4/4");
+}
+
+// ── 7) LZMA raw encode/decode gidiş-dönüş ──────────────────────────────────
+static void test_lzma() {
+    printf("[lzma]\n");
+    // liblzma ile RAW LZMA1 kodla → bizim decode edelim
+    // (props 5d 00 00 00 01 = lc3 lp0 pb2 dict 1<<24)
+    std::string metin;
+    for (int i = 0; i < 200; ++i) metin += "vmp394 akis testi — tekrarli metin ";
+    Bytes giris(metin.begin(), metin.end());
+
+    lzma_options_lzma opt;
+    if (lzma_lzma_preset(&opt, 9) != LZMA_OK) {
+        KONTROL(false, "lzma preset hazırlığı");
+        return;
+    }
+    opt.dict_size = 1u << 24;
+    opt.lc = 3;
+    opt.lp = 0;
+    opt.pb = 2;
+    lzma_filter filtre[2];
+    filtre[0].id = LZMA_FILTER_LZMA1;
+    filtre[0].options = &opt;
+    filtre[1].id = LZMA_VLI_UNKNOWN;
+    filtre[1].options = nullptr;
+    uint8_t cikti[64 * 1024];
+    size_t cikti_uz = 0;  // out_pos BAŞLANGIÇ 0 olmalı
+    lzma_ret r = lzma_raw_buffer_encode(filtre, nullptr, giris.data(),
+                                        giris.size(), cikti, &cikti_uz, sizeof(cikti));
+    if (r != LZMA_OK) {
+        KONTROL(false, "lzma encode hazırlığı (liblzma)");
+        return;
+    }
+    auto cozum = lzma_raw_coz(cikti, cikti_uz);
+    KONTROL(cozum.has_value() && *cozum == giris, "RAW LZMA1 gidiş-dönüş");
+}
+
+// ── 8) bolum malzemeleştirme ───────────────────────────────────────────────
+static void test_bolum() {
+    printf("[bolum]\n");
+    Bytes akis = yap("merhaba dunya — akis icerigi");
+    Bytes pe = sentetik_pe_uret(0x400, 0x2000, {});
+    try {
+        PE32 p(pe);
+        // .retard0 va hesapla
+        uint32_t bos_va = p.bolumler[1].va;
+        std::map<uint32_t, Bytes> akislar{{bos_va, akis}};
+        auto [yeni, malzeme] = bolum_asamasi(p, akislar);
+        KONTROL(malzeme.size() == 1 && malzeme[0].akis_uzunlugu == akis.size(),
+                "rsz=0 bölümü malzeleşti");
+        PE32 p2(yeni);
+        KONTROL(p2.bolumler[1].rsz >= akis.size(), "yeni rsz");
+        auto ham = p2.rva_ham(bos_va);
+        KONTROL(ham && memcmp(yeni.data() + *ham, akis.data(), akis.size()) == 0,
+                "akış yerinde");
+    } catch (const HataRaporu& e) {
+        KONTROL(false, e.neden.c_str());
+    }
+}
+
+// ── 9) Δk tablosu ──────────────────────────────────────────────────────────
+static void test_delta_k() {
+    printf("[delta-k]\n");
+    auto tablo = delta_k_tablosu();
+    KONTROL(tablo.size() == 2, "2 örnek");
+    KONTROL(tablo[0].delta_k() == 0x8a231d78u, "MOB Δk=0x8a231d78");
+    KONTROL(tablo[1].delta_k() == 0x862a063du, "SING Δk=0x862a063d");
+    KONTROL(delta_k_hesapla(0xf3faa6e0, 0x79d9bb98) == 0x8a231d78u,
+            "hesaplayıcı");
+}
+
+// ── entegrasyon: gerçek fixture'lar ────────────────────────────────────────
+static void entegrasyon(const std::string& kok, const KB& kb) {
+    namespace fs = std::filesystem;
+    std::string fx = kok + "/tests/fixtures";
+    if (!fs::exists(fx)) {
+        printf("[entegrasyon] fixtures yok — atlandı (tools/fetch_fixtures.sh)\n");
+        return;
+    }
+    printf("[entegrasyon] R1 matris…\n");
+    try {
+        MatrisSonuc m = matris_olustur(kok, kb);
+        printf("  örnek %d · tamam %d\n", m.ornek_sayisi, m.tamam);
+        KONTROL(m.tamam == m.ornek_sayisi, "R1 matris tüm örnekler tamam");
+        for (const auto& s : m.satirlar)
+            if (s.durum != "tamam")
+                printf("    %s → %s (%s)\n", s.ornek.c_str(), s.durum.c_str(),
+                       s.detay.c_str());
+    } catch (const std::exception& e) {
+        KONTROL(false, e.what());
+    }
+
+    // R2: MOB altın unpack
+    printf("[entegrasyon] R2 MOB altın unpack…\n");
+    {
+        std::string yol = fx + "/metin2-mobware-v3.dll";
+        if (fs::exists(yol)) {
+            Asamalar a = Asamalar::yalniz("bolum");
+            a.tohum = false;
+            BoruSonuc s = boru_hatti(yol, a, kb, "/tmp/vmp_out");
+            KONTROL(!s.hata, "MOB unpack hatasız");
+            KONTROL(s.altin_esit, "R2 MOB bayt-özdeş altın");
+            printf("  altın: %s\n",
+                   s.altin_durum.empty() ? "KB eşleşmesi yok" : s.altin_durum.c_str());
+        } else {
+            printf("  fixture yok — atlandı\n");
+        }
+    }
+    // R3: SING altın unpack
+    printf("[entegrasyon] R3 SING altın unpack…\n");
+    {
+        std::string yol = fx + "/Singularity_final.dll";
+        if (fs::exists(yol)) {
+            Asamalar a = Asamalar::yalniz("bolum");
+            BoruSonuc s = boru_hatti(yol, a, kb, "/tmp/vmp_out");
+            KONTROL(!s.hata, "SING unpack hatasız");
+            KONTROL(s.altin_esit, "R3 SING bayt-özdeş altın");
+            printf("  altın: %s\n",
+                   s.altin_durum.empty() ? "KB eşleşmesi yok" : s.altin_durum.c_str());
+        } else {
+            printf("  fixture yok — atlandı\n");
+        }
+    }
+    // R4/R5: KozCRC V524/V525 — V525 raporunun kanıtlı gözlemleri
+    printf("[entegrasyon] R4/R5 KozCRC loader V524/V525…\n");
+    {
+        std::string v524y = fx + "/metin2-mobware-v3-loader.V524.exe";
+        std::string v525y = fx + "/metin2-mobware-v3-loader.V525.exe";
+        std::string orijy = fx + "/metin2-mobware-v3-loader.ORIGINAL.exe";
+        if (fs::exists(v524y) && fs::exists(v525y)) {
+            auto v524 = dosya_oku(v524y);
+            auto v525 = dosya_oku(v525y);
+            auto g = kozcrc_gozlem_v525(*v524, *v525);
+            printf("  kayıt#0 crc(V524-içerik)=%s · δ-pencere %d bayt [%s,%s]\n",
+                   hex0x(g.v524_kayit0_crc).c_str(), g.fark_bayt,
+                   hex0x(g.fark_ilk).c_str(), hex0x(g.fark_son).c_str());
+            KONTROL(g.v524_kayit0_crc == 0x2f089a8au,
+                    "R4a vmp_crc32(yamalı içerik)=0x2f089a8a (V525 sabiti)");
+            KONTROL(g.v524_kapi_bozuk,
+                    "R4b V524 disk-CRC kapısı BOZUK (beklenti≠içerik — negatif test)");
+            KONTROL(g.fark_bayt == 40 && g.fark_ilk == 0x4236f5,
+                    "R5a V524→V525 tam 40 bayt @0x4236f5 (yeniden-kodlama penceresi)");
+            KONTROL(g.degisen_dword == 10 && g.hepsi_delta_rotasyonu,
+                    "R5b 10 değişen dword — hepsi δ-döndürmesi (ROL7 zincir kanıtı)");
+            if (fs::exists(orijy)) {
+                auto orij = dosya_oku(orijy);
+                const KozOlcum& o = koz_olcum_v525();
+                uint32_t crc_o = vmp_crc32(orij->data() + o.kayit0_ofset,
+                                           o.kayit0_boyut);
+                printf("  kayıt#0 crc(ORIGINAL)=%s\n", hex0x(crc_o).c_str());
+                KONTROL(crc_o == 0x00946bfbu,
+                        "R5c vmp_crc32(orijinal)=0x00946bfb (tablonun özgün beklentisi)");
+            }
+        } else {
+            printf("  loader fixture yok — atlandı\n");
+        }
+    }
+    // R6: delta-k (birim testte kapsandı — burada bilgi amaçlı)
+    printf("[entegrasyon] R6 Δk — birim testte kapsandı\n");
+}
+
+int main(int argc, char** argv) {
+    std::string kok = argc > 1 ? argv[1] : ".";
+    printf("vmp-suite test paketi (kök: %s)\n", kok.c_str());
+    printf("==========================================\n");
+
+    test_miniyaml();
+    test_hexutil();
+    test_pe32();
+    test_x86mini();
+    test_y17();
+    test_kozcrc();
+    test_lzma();
+    test_bolum();
+    test_delta_k();
+
+    // knowledge yükle + doğrula
+    printf("[knowledge]\n");
+    try {
+        KB kb = KB::yukle(kok + "/knowledge");
+        kb.dogrula();
+        KONTROL(true, "KB yüklendi + zorunlu alanlar + çapraz-tutarlılık");
+        // desen_ara: maskeli DllMain imzası sentetik veride
+        Bytes metin = {0x90, 0x90, 0x55, 0x8b, 0xec, 0x83, 0x6d, 0x0c,
+                       0x01, 0x75, 0x27, 0x90};
+        auto konumlar = kb.desen_ara(metin, "55 8b ec 83 ?? 0c 01 75");
+        KONTROL(konumlar.size() == 1 && konumlar[0] == 2, "desen_ara maskeli imza");
+        entegrasyon(kok, kb);
+    } catch (const KBHata& e) {
+        KONTROL(false, e.what());
+    }
+
+    printf("==========================================\n");
+    printf("geçti: %d · kaldı: %d\n", gecen, kalan);
+    return kalan ? 1 : 0;
+}

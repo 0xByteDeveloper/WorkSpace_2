@@ -1,0 +1,230 @@
+// vmp/app/main.cpp — vmp_tool CLI: unpack | matris | kozcrc | delta-k | info | selftest
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "vmp/analysis/surum.hpp"
+#include "vmp/analysis/tespit.hpp"
+#include "vmp/core/hexutil.hpp"
+#include "vmp/core/kb.hpp"
+#include "vmp/diagnostics/boru.hpp"
+#include "vmp/emulator/livestep.hpp"
+#include "vmp/unpack/integrity.hpp"
+#include "vmp/vm/tohum.hpp"
+#include "vmp/vm/x86mini.hpp"
+
+static const char* SURUM = "vmp-suite 1.0.0 (WorkSpace_2)";
+
+static void yardim() {
+    printf("%s — VMProtect 3.5.1/3.9.4 aile çözümleme + unpack\n\n",
+           SURUM);
+    printf("kullanım:\n");
+    printf("  vmp_tool unpack <dosya> [--stage all|tespit|lzma|surum|bolum|import|oep|tohum|okv|idata|strings]\n");
+    printf("            [--oep-duzurt] [--cikti-dizin out]\n");
+    printf("  vmp_tool matris [--kok <repo-kökü>]     sürüm matrisi (V471, 5 örnek)\n");
+    printf("  vmp_tool kozcrc <dosya> [--tablo <hex>] [--seed <hex>] [--duzelt <çıkış>]\n");
+    printf("                                          disk-CRC doğrula/yeniden-kodla (V525)\n");
+    printf("  vmp_tool delta-k                        Δk bütünlük tablosu (V493)\n");
+    printf("  vmp_tool info <dosya>                   PE + teşhis + bütünlük özeti\n");
+    printf("  vmp_tool selftest                       yerleşik test paketi\n");
+    printf("  vmp_tool livestep-durum                 unicorn motoru durumu\n");
+}
+
+static int komut_unpack(int argc, char** argv) {
+    std::string dosya, stage = "all", cikti = "out";
+    bool oep_duzurt = false;
+    for (int i = 2; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--stage" && i + 1 < argc) stage = argv[++i];
+        else if (a == "--cikti-dizin" && i + 1 < argc) cikti = argv[++i];
+        else if (a == "--oep-duzurt") oep_duzurt = true;
+        else if (dosya.empty()) dosya = a;
+    }
+    if (dosya.empty()) {
+        fprintf(stderr, "hata: dosya verilmedi\n");
+        return 2;
+    }
+    try {
+        vmp::KB kb = vmp::KB::yukle("knowledge");
+        kb.dogrula();
+        vmp::Asamalar asamalar =
+            (stage == "all") ? vmp::Asamalar::hepsi()
+                             : vmp::Asamalar::yalniz(stage);
+        vmp::BoruSonuc s =
+            vmp::boru_hatti(dosya, asamalar, kb, cikti, oep_duzurt);
+        printf("kum havuzu : %s/%s\n", cikti.c_str(), s.girdi_sha256.c_str());
+        for (const auto& satir : s.ozet_satirlari) printf("  %s\n", satir.c_str());
+        return s.hata ? 1 : 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "hata: %s\n", e.what());
+        return 3;
+    }
+}
+
+static int komut_matris(int argc, char** argv) {
+    std::string kok = ".";
+    for (int i = 2; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--kok" && i + 1 < argc) kok = argv[++i];
+    }
+    try {
+        vmp::KB kb = vmp::KB::yukle("knowledge");
+        kb.dogrula();
+        vmp::MatrisSonuc m = vmp::matris_olustur(kok, kb);
+        printf("örnek: %d · tamam: %d · uyumsuz: %zu\n", m.ornek_sayisi,
+               m.tamam, m.uyumsuz.size());
+        for (const auto& s : m.satirlar) {
+            printf("  %-18s %-8s %-44s %s\n", s.ornek.c_str(),
+                   (s.profil ? s.profil->c_str() : "-"),
+                   (!s.tespit.empty() ? s.tespit : s.durum).substr(0, 44).c_str(),
+                   s.durum.c_str());
+        }
+        return m.uyumsuz.empty() ? 0 : 1;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "hata: %s\n", e.what());
+        return 3;
+    }
+}
+
+static int komut_kozcrc(int argc, char** argv) {
+    std::string dosya, cikis, tablo_str, seed_str;
+    for (int i = 2; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--tablo" && i + 1 < argc) tablo_str = argv[++i];
+        else if (a == "--seed" && i + 1 < argc) seed_str = argv[++i];
+        else if (a == "--duzelt" && i + 1 < argc) cikis = argv[++i];
+        else if (dosya.empty()) dosya = a;
+    }
+    if (dosya.empty()) {
+        fprintf(stderr, "hata: dosya verilmedi\n");
+        return 2;
+    }
+    auto veri = vmp::dosya_oku(dosya);
+    if (!veri) {
+        fprintf(stderr, "hata: dosya okunamadı\n");
+        return 2;
+    }
+    uint32_t tablo = tablo_str.empty() ? 0 : uint32_t(vmp::hex_int(tablo_str));
+    uint32_t seed = seed_str.empty() ? 0 : uint32_t(vmp::hex_int(seed_str));
+    auto rapor = vmp::kozcrc_dogrula(*veri, tablo, seed);
+    printf("KozCRC — CrcLayout.h (ROL7 sarmal-anahtar) statik port\n");
+    if (!rapor.tablo_bulundu) {
+        printf("  tablo bulunamadı: %s\n", rapor.notlar.c_str());
+        return 1;
+    }
+    printf("  tablo @%s · seed %s · %d/%d kayıt eşleşti\n",
+           vmp::hex0x(rapor.tablo_ofset).c_str(),
+           vmp::hex0x(rapor.seed).c_str(), rapor.eslesen, rapor.toplam);
+    for (size_t i = 0; i < rapor.kayitlar.size(); ++i) {
+        const auto& k = rapor.kayitlar[i];
+        printf("    kayıt#%zu [%s, +%s) saklı=%s beklenen=%s %s\n", i,
+               vmp::hex0x(k.ofset).c_str(), vmp::hex0x(k.boyut).c_str(),
+               vmp::hex0x(k.sakli).c_str(), vmp::hex0x(k.beklenen).c_str(),
+               rapor.eslesme[i] ? "✓" : "BOZUK (yamalı içerik)");
+    }
+    if (!cikis.empty()) {
+        if (!rapor.tablo_bulundu) {
+            fprintf(stderr, "hata: tablo yok — düzeltme yapılamaz\n");
+            return 1;
+        }
+        auto [yeni, yeni_rapor] =
+            vmp::kozcrc_yeniden_kodla(*veri, rapor.tablo_ofset, rapor.seed);
+        if (vmp::dosya_yaz(cikis, yeni)) {
+            printf("  yeniden-kodlandı → %s (%s)\n", cikis.c_str(),
+                   yeni_rapor.notlar.c_str());
+            printf("  sha256: %s\n", vmp::sha256_hex(yeni).c_str());
+            return 0;
+        }
+        fprintf(stderr, "hata: çıkış yazılamadı\n");
+        return 1;
+    }
+    return rapor.eslesen == rapor.toplam ? 0 : 1;
+}
+
+static int komut_delta_k() {
+    printf("Δk bütünlük imza düzeltmesi (V484/V414/V493 kanıt koşuları)\n");
+    for (const auto& d : vmp::delta_k_tablosu()) {
+        printf("  %-32s EBX %s → %s · Δk=%s\n", d.ornek.c_str(),
+               vmp::hex0x(d.ebx_ilk).c_str(),
+               vmp::hex0x(d.ebx_tasarim).c_str(),
+               vmp::hex0x(d.delta_k()).c_str());
+        printf("    kanıt: %s\n", d.kanit.c_str());
+    }
+    printf("  kullanım: verdict penceresinde EBX ^= Δk (REGPATCH — emulator/livestep)\n");
+    return 0;
+}
+
+static int komut_info(const std::string& dosya) {
+    auto veri = vmp::dosya_oku(dosya);
+    if (!veri) {
+        fprintf(stderr, "hata: dosya okunamadı\n");
+        return 2;
+    }
+    printf("dosya  : %s\n", dosya.c_str());
+    printf("boyut  : %zu bayt\n", veri->size());
+    printf("sha256 : %s\n", vmp::sha256_hex(*veri).c_str());
+    try {
+        vmp::PE32 pe(*veri);
+        printf("PE     : PE32 · %s · EP %s · ImageBase %s · %zu bölüm\n",
+               pe.dll ? "DLL" : "EXE", vmp::hex0x(pe.ep_rva).c_str(),
+               vmp::hex0x(pe.goruntu_tabani).c_str(), pe.bolumler.size());
+        for (const auto& b : pe.bolumler)
+            printf("  %-10s va=%-10s vsz=%-10s rsz=%-10s ham=%s\n",
+                   b.ad.c_str(), vmp::hex0x(b.va).c_str(),
+                   vmp::hex0x(b.vsz).c_str(), vmp::hex0x(b.rsz).c_str(),
+                   vmp::hex0x(b.ham).c_str());
+        try {
+            vmp::KB kb = vmp::KB::yukle("knowledge");
+            vmp::TespitRapor t = vmp::tespit_asamasi(pe, kb);
+            printf("teşhis : %s (güven %s)\n", t.teshis.c_str(),
+                   t.guven.c_str());
+        } catch (const vmp::KBHata&) {
+            printf("teşhis : knowledge/ yok — atlandı\n");
+        }
+    } catch (const vmp::PEHata& e) {
+        printf("PE     : ayrıştırılamadı (%s)\n", e.what());
+    }
+    auto koz = vmp::kozcrc_dogrula(*veri);
+    if (koz.tablo_bulundu)
+        printf("kozCRC : tablo @%s · %d/%d kayıt\n",
+               vmp::hex0x(koz.tablo_ofset).c_str(), koz.eslesen, koz.toplam);
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        yardim();
+        return 0;
+    }
+    std::string komut = argv[1];
+    if (komut == "unpack") return komut_unpack(argc, argv);
+    if (komut == "matris") return komut_matris(argc, argv);
+    if (komut == "kozcrc") return komut_kozcrc(argc, argv);
+    if (komut == "delta-k") return komut_delta_k();
+    if (komut == "info") {
+        if (argc < 3) {
+            fprintf(stderr, "hata: dosya verilmedi\n");
+            return 2;
+        }
+        return komut_info(argv[2]);
+    }
+    if (komut == "livestep-durum") {
+        printf("unicorn motoru: %s\n",
+               vmp::livestep_kullanilabilir()
+                   ? "BAĞLI (Unicorn 2.x) — livestep koşuları hazır"
+                   : "STUB (VMP_HAVE_UNICORN=0) — cmake -DUNICORN_HINT=<prefix>");
+        return 0;
+    }
+    if (komut == "selftest") {
+        // test paketi tests/ içinde — vmp_tests çalıştırılır
+        printf("test paketi ayrı hedeftir: ctest ya da ./vmp_tests <repo-kökü>\n");
+        return 0;
+    }
+    if (komut == "--yardim" || komut == "-h" || komut == "help") {
+        yardim();
+        return 0;
+    }
+    fprintf(stderr, "bilinmeyen komut: %s\n", komut.c_str());
+    yardim();
+    return 2;
+}

@@ -1,0 +1,34 @@
+# bolumler.yaml — Bölüm mimarisi + malzemeleştirme kuralı (altın-düzen)
+# Kaynak: Y32-Y33 · V365-V366 · V468-0d (yeniden-inşa kuralı canlı doğrulama)
+surum: 1
+kanit_kaynagi: "V365, V366, V468-0d (Ö7, Ö8)"
+
+aile_profilleri:
+  MOB:
+    bolum_sira: ".text .rdata .data .retard0 .retard1 .reloc .rsrc"
+    rsz0_bolumleri: ".text .rdata .data .retard0"
+    vm_akis_bolumu: ".retard1"
+    iat_duzeni: "kalıcı IAT yok — çağrı-başına çözümleme; IAT deliği 168B/27 slot"
+    iat_ipucu: yok
+  SING:
+    bolum_sira: ".text .rdata .data .UzA0 .UzA1 .UzA2 .reloc .rsrc"
+    rsz0_bolumleri: ".text .rdata .data .UzA0"
+    vm_akis_bolumu: ".UzA2"
+    iat_duzeni: ".UzA1 = kalıcı IAT işaretçi tablosu (ham 0x400, 0x800 bayt)"
+    isim_kdf_seed: "0x343c3dc2 (444 isim)"
+
+malzelestirme_kurali_v468_0d:
+  adim1: "packed dosyanın TAMAMI kopyalanır (tüm başlıklar dahil)"
+  adim2: "her rsz==0 bölümü için akış = decode[hedef_RVA == bölüm.va]; eşleşmeyen bölüm dokunulmaz"
+  adim3: "yeni_rsz = len(akış); 0x200 hizası yoksa yukarı yuvarla + sıfır-dolgu"
+  adim4: "yeni_ham = son_ham_uc'ten itibaren sıralı append (dosya hizalama 0x200)"
+  adim5: "EP DEĞİŞTİRİLMEZ (altın düzen); --oep-duzurt bayrağıyla Aşama 5 değeri yazılır"
+  kabul: "sha256(çıktı) == altin.yaml değeri (bayt-özdeşlik)"
+
+baslik_farki_olgusu:
+  aciklama: "packed→altın dönüşümde YALNIZCA 8 alan değişir (4 bölümün SizeOfRawData + PointerToRawData)"
+  kanit: "V468-0d Ö7 — 0x400 öncesi tam-başlık taraması"
+
+rsz0_deseninin_anlami:
+  aciklama: "vsz>0 & rsz=0 = içerik paketlenmiş bölümde, özgün yer sanal bırakılmış"
+  unpacked_kopya_ayirti: "önceden açılmış kopyada bölümler maddeleşmiştir (rsz dolu) ama VM akış bölümü hâlâ paketli kalır — ACILMIS teşhisi"

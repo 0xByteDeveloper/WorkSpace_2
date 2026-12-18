@@ -1,0 +1,57 @@
+# oep.yaml — OEP keşfi + 32/32 doğrulama protokolü
+# Kaynak: Y18 (EP taşınır ama OEP baytları silinmez) · Y60 (MOB) · Y63 (SING) · B6
+surum: 1
+kanit_kaynagi: "Y18, Y60, Y63, B6, V468-0b (Ö12), V468-0c (Ö9)"
+
+dllmain_prolog_imzasi:
+  bayt: "55 8b ec 83 ?? 0c 01 75"
+  maske_not: "4. bayt maskeli — 0x6d (sub dword [ebp+0Ch],1) VE 0x7d (cmp dword [ebp+0Ch],1) iki varyant da DllMain girişidir; MOB=6d, SING=7d ölçüldü"
+  okunus: push ebp; mov ebp,esp; sub/cmp dword [ebp+0Ch],1; jne — DLL giriş (DllMain)
+  kesif: "V468-0c: MOB ve SING OEP'lerinde iki varyant ölçüldü"
+  kullanim: "çözülen .text akışında maske-taraması → OEP aday RVA listesi"
+
+aile_bilinen_degerler:
+  MOB:
+    oep_rva: "0x9eb0"
+    oep_va: "0x10009eb0"
+    yontem: "Y60 — çağıran-zinciri tırmanması (statik OEP kurtarma)"
+    ana_init_rva: "0x9cb0"
+  SING:
+    oep_rva: "0x5f070"
+    oep_va: "0x1005f070"
+    yontem: "Y63 — TLS-VA tuzağı + thread-spawner tırmanışı"
+
+dogrulama_protokolu_b6:
+  kural: "OEP iddiası tek tahminle değil — aday RVA'daki 32 bayt referansla (altın/orijinal) birebir eşleşmeli"
+  kanit: "V333-V337: her unpack-tam koşusu OEP 32/32 raporladı (5 varyant kapalı döngü dahil)"
+
+olculmus_32bayt_v468:
+  MOB_9eb0: "558bec836d0c017527568b750856e8b71d4900c36a006a006a0068b09c00106a"
+  SING_5f070: "558bec837d0c01751fff750853e8f58f30006a006a00ff75086870ef05106a00"
+
+kritik_olguler:
+  oep_dword_packedta_yok: "OEP değeri packed dosyada ne VA ne RVA dword biçiminde bulunmaz (V468-0b Ö12) — düz arama yeterli DEĞİL"
+  ep_tasiniyor: "VMP dosyanın EP'si VM girişini gösterir; özgün EP baytları çözülen .text içinde sapasağlam durur (Y18)"
+  altin_duzen_ep: "altın UNPACKED dosyalar EP'yi DEĞİŞTİRMEZ (V468-0d) — EP yazımı yalnız --oep-duzurt bayrağıyla"
+
+yeni_dosya_protokolu:
+  adim1: "DllMain prolog imzasıyla aday listesi üret"
+  adim2: "aday sayısı 1 ve aile-bilinen değerle eşleşiyorsa otomatik doğrula"
+  adim3: "çoklu aday → rapor + insan onayı (yanlış EP yazımı engellenir)"
+  adim4: "32/32 doğrulama referansı yoksa 'güçlü aday' etiketiyle bırak"
+
+# --- V471: EXE varyantı (IMGUIM keşfi, Ö31/Ö41) -------------------------
+exe_crt_imzasi:
+  bayt: "e8 ?? ?? ?? ?? e9 ?? ?? ?? ?? cc cc"
+  okunus: "call rel32; jmp rel32; int3; int3 — MSVC CRT kuyruk-zincir girişi (security-init-cookie çağrısı + mainCRTStartup'a kuyruk-zıplayış + hizalama dolgusu)"
+  kesif: "V471-0c: IMGUIM özgün EP thunk hedefi 0xb1dcd'de ölçüldü; çözülmüş .text'te 3 aday (0x94eec · 0xb1b7c · 0xb1dcd) — gerçek giriş listede; MOB/SING çözülmüş .text'inde 0 aday (yanlış-pozitif yok)"
+  kullanim: "EXE dosyalarda DllMain prologu YOKTUR (DLL_PROCESS_ATTACH sınaması DLL'e özgü) — EXE yolunda bu imza aday üretir; çoklu aday → insan onayı (B6 adım 3)"
+  not: "aday = CRT KOD BAŞLANGICI'dır; özgün başlık EP'si bura zıplayan bir thunk olabilir (IMGUIM: EP 0x1a9b → CRT 0xb1dcd) — ikisi de raporlanır, EP yazımı özgün başlık değeriyle yapılır"
+
+bilinen_dosyalar:
+  IMGUIM_paketli:
+    sha256: "3338c473bc26c066e88c3e9ece938d360a8784ee20639ad013f29e16708e04f7"
+    oep_rva: "0x1a9b"
+    crt_rva: "0xb1dcd"
+    yontem: "V471-0c: özgün çiftten ölçüldü — EP thunk çözülmüş .text'te duruyor ama rel32'si VM'ye yönlendirildi (0x27efd7, .Okv); CRT baytları (0xb1dcd) bayt-özdeş sağlam"
+    dogrulama_32bayt: "e8950df5ffe9b1fdffffcccc558bec83610400836108008b45088941048bc1c7"

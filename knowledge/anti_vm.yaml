@@ -1,0 +1,40 @@
+# anti_vm.yaml — 5 bacaklı anti-VM envanteri (V523-V529 · tek modül disiplini)
+# Kaynak: DURUM_RAPORU_V529 §4-5 · kalkan_v529c.c · bd_test.c
+# Seviye etiketi: A=algoritma kanıtlı · B=entegre · C=gerçek girdiyle doğrulanmış
+surum: 1
+kanit_kaynagi: "V523-V529 · kalkan_v529c (PC'de kanıtlı) · bd_test (V529)"
+
+bacaklar:
+  bacak_1_cpuid:
+    seviye: B
+    mekanizma: "CPUID yaprak taraması — 2 sabit site (RVA 0x3d164a / 0x71a33d, MOB)"
+    cozum: "KozVM CPUID sahteleme — 3-yaprak zincir + Microsoft Hv imzası (koz_v523)"
+    durum: "çözüldü (V523-V524 çift-site kesme)"
+  bacak_2_disk_crc:
+    seviye: B
+    mekanizma: "disk-CRC tablosu doğrulaması (CrcLayout.h ROL7 sarmal-anahtar)"
+    cozum: "KozCRC statik tablo yeniden-kodlaması (src/unpack/integrity.cpp)"
+    durum: "çözüldü (V525: 4/4 kayıt + SHA-doğru kurulum)"
+  bacak_3_firmware:
+    seviye: B
+    mekanizma: "GetSystemFirmwareTable (RSMB) — SMBIOS/BIOS taraması"
+    cozum: "kalkan_v529c: GetSystemFirmwareTable → 0 kancası (5-bayt jmp + trambolin)"
+    durum: "çözüldü (V529: PC'de GSFT-RSMB=0 kanıtlı)"
+  bacak_4_registry:
+    seviye: B
+    mekanizma: "NtQuerySystemInformation(76) + RegOpenKeyEx vmware|vmtools|vmci taraması"
+    cozum: "kalkan_v529c: NQSI-76 → boş + RegOpenKeyEx → FILE_NOT_FOUND"
+    durum: "çözüldü (V529: NQSI-76=0 kanıtlı · 150sn yaşam)"
+  bacak_5_backdoor:
+    seviye: B
+    mekanizma: "VMware backdoor port 0x5658 (IN EAX,DX) — konuk-içi öldürülemez"
+    cozum: "hipervisor tarafı: .vmx 'monitor_control.restrict_backdoor = TRUE'"
+    durum: "reçete hazır — kullanıcı işlemi (repoya işlenemez)"
+
+kalkan_durumu:
+  dll: "kalkan_v529c.dll (i686-w64-mingw32-gcc -shared -O2)"
+  kanit: "V529: DLL yükleniyor + GSFT-RSMB=0 + NQSI-76=0 + 150sn yaşam"
+
+qemu_tezgah_notu:
+  sysenter_siniri: "qemu-user tezgahında doğrudan sysenter FİZİKSEL SINIR olarak belgelendi (V528)"
+  dersi: "tezgah 'geçti' kanıtı yanıltıcı olabilir — her ortam değişiminde R2-R6 yeniden koşulur (regresyon disiplini)"

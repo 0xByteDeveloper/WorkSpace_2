@@ -1,0 +1,77 @@
+# okv.yaml — Aşama OKV (V476+V477 · H4-2a/b): import isim şifresi
+# referanssız kırığı. Makine-okur parametreler + canlı ölçümler.
+# Çapraz-tutarlılık: tests/test_okv.py bu değerleri gerçek IMGUIM ikilisiyle
+# doğrular (M12: doc↔KB↔kod üçlü-denetimi).
+
+kayit_dizisi_y462:
+  kayit_boyut: 12
+  yapi: "[dw1: DLL-grup-başı RVA (yalnız grup ilk kaydı)][dw2: isim-blob RVA][dw3: .Okv-T RVA]"
+  kosul_T: "T, VM bölümü VA aralığında"
+  kosul_dw2: "dw2, EP-bölümü VA aralığında"
+  tarama: "geçerli → +12 kayıt adımı; geçersiz → +1 kaydırma (dizi ilk geçersiz src'de biter)"
+  kanit: "V477-10 · Y462"
+
+isim_sifresi_y463:
+  formul: "isim-blob[j] = isim[j] XOR K[j]  (K: dosya-başı sabit konumsal anahtar-akışı)"
+  k_ozellik: "K dosya-başına özgü (MOB/SING/SING2 K'larıyla eşleşmez — V477 ölçümü)"
+  kanit: "MessageBoxA/W şifreli önekleri ilk 10 baytta özdeş, 11. baytta ayrışır"
+
+k_onukleme_y464:
+  referanssiz_girdiler:
+    - "VM-bölümü çözülen akışındaki düzmetin CRT grubu isimleri"
+    - "EP-bölümündeki düzmetin DLL adları"
+    - "EP-bölümündeki hint/name kayıtları"
+  capraz_destek_sarti: "≥2 FARKLI isim VE ≥2 FARKLI blob (aynı blob'dan iki isim = sahte)"
+  uzatma_capa_oylamasi: "oy >= 2 (kazanan öneğin destek çiftleri)"
+  uzatma_istatistiksel_kuyruk: "TÜM aday baytlar geçerli karakter olmalı (oran == 1.0, aday >= 2)"
+  karakter_kumesi: "A-Za-z0-9_@?$"
+  kanit: "Y464/Y465 · V477-13"
+
+e8_atif_y466:
+  kural: "koçan e8'i ff-konumunun +1'indedir (push+call); eski ±16 pencere komşu koçana atıf çalıyordu"
+  duzeltme_sonucu: "ölçüm %65,7 → %99,5 (tam-K)"
+
+fullunpack_y456_y458:
+  oep_ayirtici: "int3-dolgu +2 · 55 8b ec prologu +2 · saçma rel32 cezası (−3/−1)"
+  kopyasiz_kural: "özgün dosya üretim yolunda ASLA okunmaz; yalnız ölçüm/geri-yazım"
+  kanit: "V476-4 · V477-14"
+
+imguim_olcumleri:
+  paketli_sha256_onek: "3338c473"
+  kayit_sayisi: 1031
+  tekil_T: 664
+  K_kanitli_33: "2954a951a1407cf3e0b96acc8f131a284378e1b1518f0a00ebbf66b44e82e8b349"
+  K_tam_43_referans_dogrulamali: "2954a951a1407cf3e0b96acc8f131a284378e1b1518f0a00ebbf66b44e82e8b34974c971c1609c1300d98a"
+  referanssiz_import_girdisi: 262
+  kocan_api_ad_baglama_referanssiz: 94.5
+  kocan_api_ad_baglama_tam_K: 99.5
+  fullunpack_v2_text_fark_bayt: 53
+  fullunpack_v2_text_boyut: 752128
+  kalan_bolge_sayisi: 13
+  fullunpack_v2_sha256: "5fcef2e21303e32c58f7a455d2b3ff5c8079c75a82ae1cbef09a6fdd4bedae7a"
+  not: "TEK PROJE entegrasyon kanıtı: Project.py tek komutla aynı sha256'yı üretir (bayt-özdeş)"
+
+aile_envanteri_o79:
+  kesif: "Ö79 (TEK PROJE entegrasyon turu): OKV kayıt dizisi + konumsal-XOR isim şifresi AİLE-GENELİ import korumasıdır — 4/4 bilinen paketli örnekte referanssız çalışır (V477 yalnız IMGUIM'de kanıtlamıştı)"
+  MOB:
+    kayit: 408
+    K_boyut: 31
+    referanssiz_import: 298
+    teyit: "PathStripPathA — V390 mini-IAT (0x105cd000) listesiyle bağımsız teyit"
+  SING:
+    kayit: 472
+    K_boyut: 34
+    referanssiz_import: 308
+    teyit: "d3dx9_43.dll — V376 SING modül envanteri (29 modül) ile teyit"
+  SING2:
+    kayit: 411
+    K_boyut: 35
+    referanssiz_import: 351
+    teyit: "d3dx9_43.dll — V473 SING2 soy analizi ile teyit"
+  IMGUIM:
+    kayit: 1031
+    K_boyut: 35
+    referanssiz_import: 262
+    teyit: "FULLUNPACK_v2 sha256 bayt-özdeş (V477 üretimiyle)"
+  kural: "K dosya-başına özgü (V477) ama önyükleme zinciri her örnekte çalışır — Y167 aile-devri"
+  kalan: "MOB/SING/SING2'de koçan↔API-ad bağlama oranı ölçülmedi (IMGUIM: %94,5) — H4-2b ölçüm halkası sıradaki"

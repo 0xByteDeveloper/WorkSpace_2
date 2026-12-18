@@ -1,0 +1,118 @@
+# tohum.yaml — Devirt tohum (dispatch-site) envanteri referansları
+# Kaynak: Y158/Y161/Y167 (V389-V391) · kalibrasyon V469-0 (capstone) +
+# V469 x86mini arka uç doğrulaması
+surum: 1
+kanit_kaynagi: "Yontemler.md Y158-Y161, Y167; V469-0a..0d keşif turları"
+
+vip_kanunu:
+  formul: "VIP = RETADDR + 1"
+  kayit: "EBP (dispatch: xor ebx,R + add ebp,R → jmp ebp / push ebp;ret)"
+  kanit: "Y34-Y35, V452-V454"
+
+dispatch_protokolu:
+  karisim: "xor R, ebx  (yüklenen delta'nın anahtarla karışımı)"
+  evrim: "xor ebx, R    (anahtar evrimi)"
+  vip_ilerleme: "add ebp, R (≤6 talimat içinde — dispatch sonu)"
+  kuyruk_tipleri: "push ebp; ret · jmp ebp · uzak-zincir (tramplene yakınsama)"
+
+# V389/V391 döneminden ölçülen referans sayılar (statik envanter)
+referans_sayilar:
+  MOB:
+    bolum: ".retard1"
+    site_sayisi: 2822
+    tekil_boru: 299
+    hic_yurutulmemis: 2360
+    sinif_dagilimi_orijinal: "push-ebp-ret 1373 · jmp-ebp 816 · uzak-zincir 633"
+    kabul_banti_yuzde: 6
+    bant_gerekce: "V469 kalibrasyonu +%5,2 (2970/2822); iki metodolojik varyant hedefi iki yönden sınıyor (+%4,0/-%6,1 ve +%5,6/-%4,7); V389 yürüyüş uygulamasının birebir kopyası kayboldu — ±%5 tasarım hedefi 0,2 puanla aşıldı; sınıf yapısı ve tramplen keşfi tam doğrulandı"
+  SING:
+    bolum: ".UzA0"
+    site_sayisi: 2106
+    sinif_dagilimi_orijinal: "uzak-zincir 316"
+    kabul_banti_yuzde: 6
+    bant_gerekce: "V469 kalibrasyonu -%5,2 (1997/2106); MOB ile simetrik sapma — junk-yoğunluğu asimetrisi (MOB tarama bölümü 7 MB akış+junk, SING temiz 3,5 MB)"
+
+# Kalibre edilmiş yürüyüş sabitleri (V469-0)
+kalibrasyon:
+  yuruyus_siniri: 600
+  evrim_yas_siniri: 6
+  tramplen_esik: 50
+  jcc_karar_kumesi: "yukarı: jae/ja · aşağı: jb/jbe (yalnız işaretsiz koşullar kararlanabilir — stream>yığın değişmezi; jne/jg/jl türetilemez, Y161 kesin-jcc)"
+  surum: "V469-0 (capstone kalibrasyonu) + V469 x86mini (±%0,5 arka uç paritesi)"
+
+# Bilinen tramplenler (iz-dönemi keşifleri — statik tarayıcı da bulur)
+# Biçim: "RVA · tür · yakınsama · kaynak" (skaler liste — mini-ayrıştırıcı)
+bilinen_tramplenler:
+  MOB:
+    - "0x70aab2 · push-ebp-ret · 329 · Y161/V390"
+    - "0xbc5cd8 · push-ebp-ret · 304 · Y161/V390"
+  SING:
+    - "0x45dd13 · push-ebp-ret · 316 · Y167/V391"
+
+# L1/L2 döngü giriş stub'ları (iz-dönemi; statik keşif aday-listesiyle sınırlı:
+# girişler çalışma-zamanı dolaylı geçişlerle ulaşılır — jmp hedefi sayılamaz)
+bilinen_l1l2:
+  MOB:
+    L1_rva: "0x56e150"
+    L1_bayt: "57 c3"
+    L1_hedef: "EDI"
+    L1_kaynak: "v446-1"
+    L2_rva: "0x74c9a0"
+    L2_bayt: "56 c3"
+    L2_hedef: "ESI"
+    L2_kaynak: "v446-1"
+  SING:
+    not: "iz-dönemi adresleri kayıtlı değil — tohum raporu aday listesi verir"
+
+# L2 handler sözlüğü (V462 tam döküm — 41 adres; MOB iz-dönemi; VA taban 0x10000000)
+l2_sozlugu_MOB:
+  kaynak: "work/v393/v462_l2_sozluk_tam.json (V462)"
+  handler_adet: 41
+  adresler:
+    - "0x10557307"
+    - "0x1056fc2d"
+    - "0x105a10c4"
+    - "0x105ae358"
+    - "0x105c47da"
+    - "0x105d0fa1"
+    - "0x1060533d"
+    - "0x1060e95e"
+    - "0x1060f2a3"
+    - "0x10622e9f"
+    - "0x1062575c"
+    - "0x1062e95c"
+    - "0x106a3fcf"
+    - "0x106acdaf"
+    - "0x106b6847"
+    - "0x106d331e"
+    - "0x106ddafb"
+    - "0x106e5bae"
+    - "0x106f39b7"
+    - "0x106f8423"
+    - "0x10721cee"
+    - "0x1074e87f"
+    - "0x107585b9"
+    - "0x107603a8"
+    - "0x10764644"
+    - "0x1077051d"
+    - "0x10b7456c"
+    - "0x10b7912c"
+    - "0x10b817ff"
+    - "0x10b8b750"
+    - "0x10bad4b4"
+    - "0x10bbf16a"
+    - "0x10bc4558"
+    - "0x10bd3dba"
+    - "0x10be6537"
+    - "0x10be912d"
+    - "0x10bed115"
+    - "0x10bf2f28"
+    - "0x10bf39fe"
+    - "0x10bf5095"
+    - "0x10bf8e43"
+  not: "handler girişleri çalışma-zamanı EBP değerleridir; statik envanterin dispatch-sonu/tramplen listesiyle yapısal eşleşme sağlanır"
+
+# Saatler katmanına girdi (devirt) — tohum raporunun sağladıkları + eksikleri
+saatler_girdisi:
+  saglanan: "site adresleri + sınıfları · dispatch-sonu konumları · tramplen kataloğu · L1/L2 aday stub listesi · VIP kanunu + kalibre sabitler"
+  eksikler: "SEED (dosyaya özgü, KDF katmanı) · akış (şifreli VM bölgesi, saatler katmanı) · handler-boru tam eşleme (iz ya da sembolik yürüyüş)"

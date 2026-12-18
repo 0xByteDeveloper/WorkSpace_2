@@ -1,0 +1,48 @@
+# imzalar.yaml — Tespit imzaları S1-S5 + teşhis kuralları
+# Kaynak: V466-1 dört-ikili ölçümü · V467 tespitçi 7/7 testi · kanıt: doc/BL_05
+surum: 1
+kanit_kaynagi: V466-1 + V467
+
+temel_prensip:
+  aciklama: Stub baytları dosyadan dosyaya değişir (3/4033 ortak bayt) — imza BAYT değil YAPI üzerinedir
+  kanit: V466-1 stub örtüşme ölçümü
+
+lzma_props_bayt: "5d 00 00 00 01"
+
+ad_aileleri:
+  - ".retard"
+  - ".UzA"
+  - ".fyb"
+  - ".vmp"
+  - ".vmp0"
+  - ".vmp1"
+  - ".vmp2"
+
+imzalar:
+  S1_rsz0_deseni:
+    kural: "vsz>0 ve rsz=0 olan bölüm sayısı >= 3"
+    anlam: içerik paketlenmiş (bölümler sanal bırakılmış)
+  S2_lzma_props:
+    kural: "props baytları dosyada >= 1 konumda bulunur"
+    anlam: başlıksız LZMA akış ailesi
+  S3_ep_vm_akisinda:
+    kural: "EP, en büyük ham-veri bölümü (rsz >= 0x100000) içinde"
+    anlam: giriş VM stub'ına taşınmış
+  S4_ad_ailesi:
+    kural: "bölüm adlarından en az biri ad ailelerinden biriyle başlar"
+    anlam: packer ad-isim uzayı (derleme-başı rastgele)
+  S5_32bit_dll:
+    kural: "PE32 (0x10b) ve IMAGE_FILE_DLL bayrağı"
+    anlam: aile hedef sınıfı
+
+teshis_kurallari:
+  packed_kesin: "skor >= 4 ve S1 dogru"
+  packed_muhtemel: "skor >= 3 ve S1 dogru"
+  acilmis: "S1 yanlis ve S2 dogru ve vm_akis var ve ad_ailesi var"
+  temiz: "yukaridakilerin hicbiri"
+
+test_paketi_v467:
+  tp_packed: 2
+  tn_acilmis: 2
+  tn_negatif: 3
+  gecen: "7/7"

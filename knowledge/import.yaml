@@ -1,0 +1,72 @@
+# import.yaml — Import/IAT katmanı (çift-mod) + Y17 şifre kırma formülü
+# Kaynak: Y17 · V333-V334 · V400 · V468-0c (canlı: düzmetin mod)
+surum: 1
+kanit_kaynagi: "Y17, V333, V334, V400, V468-0c (Ö10, Ö11)"
+
+mod_a_duzmetin:
+  gecerli_oldugu: "MOB + SING (bu aile — V468-0c canlı ölçüm)"
+  yontem: "çözülen LZMA akışlarında düzmetin DLL-adı taraması"
+  desen: "[A-Za-z0-9_.\\-]{4,60}\\.dll (büyük/küçük duyarsız)"
+  referans_bulgu_MOB:
+    rdata: "ntdll.dll python27.dll shcore.dll user32.dll xinput1_1..1_4 xinput9_1_0.dll"
+    data: "imagehlp.dll"
+    retard0: "USER32.DLL sbiedll.dll (Sandboxie tespiti!)"
+  referans_bulgu_SING:
+    rdata: "d3d9.dll xinput1_1..1_4 xinput9_1_0.dll"
+    UzA0: "USER32.DLL sbiedll.dll"
+
+mod_b_sifreli_y17:
+  gecerli_oldugu: "import koruması AÇIK yapılandırma (3.9.4 ALL test dosyası: 5.617 string, 13 DLL)"
+  formul: "enc[i] = pt[i] XOR uint8(rotl32(key,i) + i)"
+  key_uzayi: "rand32() — dosya-başına tek anahtar"
+  saldiri_4dilim:
+    sart: "bilinen metin >= 25 bayt"
+    turetim: "b0=enc[0]^pt[0]; b8=(enc[8]^pt[8])-8; b16=(enc[16]^pt[16])-16; b24=(enc[24]^pt[24])-24"
+    birlestirme: "key = b0 | b24<<8 | b16<<16 | b8<<24"
+    matematik: "rotl32(key,8k) LSB = key bayt (4-k) — V333 + V468 yeniden türetme"
+    dogrulama: "türetmede kullanılmayan >= 25 bağımsız bayt (yanlış-pozitif < 256^-25)"
+  saldiri_3dilim_bruteforce:
+    sart: "bilinen metin >= 17 bayt"
+    turetim: "key[0], key[2], key[3] dilimlerden; key[1] = 256 aday brute-force"
+  zincir_filtre_v334:
+    kural: "key doğru olsa bile tekil çözüm false-positive üretir → >= 3 ardışık geçerli kayıt + min uzunluk 6"
+  v468_matematik_dersleri:
+    capa_hatasi: "şifreli metin düz-metin baytıyla ÇAPALANAMAZ (enc[0]=pt[0]^key[0], key bilinmiyor) — TAM ofset taraması zorunlu (V468 keşfi; erken tarama yanlış negatif üretti)"
+    kisa_kayit_belirsizligi: "tüm kayıtlar <24 bayt ise key[1] altı biti (bits 8-13) YAPISAL OLARAK BELİRSİZDİR — rotl32 LSB penceresi j=24'e kadar oraya ulaşamaz; eşdeğer key sınıfı tabloyu özdeş çözer"
+    cozum: "tabloda >=25 baytlık tek kayıt (ör. api-ms-win-crt-runtime-l1-1-0.dll) belirsizliği kaldırır; kısa-kayıtlı tablolarda 3-dilim + zincir-filtre eşdeğer key döndürür (doğru çözüm, farklı key temsili)"
+  bilinen_metin_listesi:
+    - "api-ms-win-crt-environment-l1-1-0.dll"
+    - "api-ms-win-crt-runtime-l1-1-0.dll"
+    - "api-ms-win-crt-stdio-l1-1-0.dll"
+    - "api-ms-win-crt-math-l1-1-0.dll"
+    - "api-ms-win-crt-convert-l1-1-0.dll"
+    - "api-ms-win-crt-string-l1-1-0.dll"
+    - "api-ms-win-crt-locale-l1-1-0.dll"
+    - "api-ms-win-crt-filesystem-l1-1-0.dll"
+    - "api-ms-win-crt-time-l1-1-0.dll"
+    - "api-ms-win-crt-heap-l1-1-0.dll"
+    - "api-ms-win-crt-process-l1-1-0.dll"
+    - "api-ms-win-crt-utility-l1-1-0.dll"
+    - "api-ms-win-crt-multibyte-l1-1-0.dll"
+    - "api-ms-win-crt-conio-l1-1-0.dll"
+
+referans_keyler_v333:
+  aciklama_351: "key=0xADF33A3C @ham 0x10D80B (200+ string, 11 DLL)"
+  aciklama_394_all: "key=0x7114E936 @ham 0x11BD4C2 (5.617 string, 13 DLL)"
+
+anti_analiz_import_seti:
+  sandbox: "sbiedll (Sandboxie)"
+  softice_suruculer: "sice.sys ntice.sys siwvid.sys iceext.sys syser.sys (iki sürümde birebir aynı)"
+  wine: "wine_get_version"
+  syscall: "Nt* syscall seti"
+
+iat_duzenleri:
+  SING_UzA1:
+    konum_ham: "0x400"
+    boyut: "0x800"
+    icerik: "dword işaretçi tablosu — değerler geçerli RVA'lar (0x569c48, 0x764700, 0x58782e...)"
+    sifir_olmayan_bayt: 89
+    kanit: "V468-0c Ö11"
+  MOB_cagri_basina:
+    aciklama: "kalıcı IAT yok; her çağrı noktasında çözümleme; IAT deliği 168B/27 slot"
+    kanit: "Y17/V400 çağrı-başına analiz"

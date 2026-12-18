@@ -1,0 +1,45 @@
+# integrity_keys.yaml — bütünlük katmanı anahtar değerleri (Δk + KozCRC + verdict anatomisi)
+# Kaynak: V375-V380 (verdict anatomisi) · V484/V414 (Δk) · V493 (k4/s4 yeniden kanıt) · V525 (KozCRC)
+surum: 1
+kanit_kaynagi: "V375-V380 · V414 · V484 · V493 · V525"
+
+verdict_anatomisi:
+  cmp_aldatmaca: "cmp sonuç bayrağı aldatmacadır — gerçek karar sonraki add ebp,ecx ile gelir"
+  gercek_karar: "add ebp,ecx → gerçek verdict (VIP ilerlemesi karar verir)"
+  y73_mutasyon: "handler anahtar evrimi mutasyon boru hattıyla dosya-başına değişir"
+  kanit: "V376/V377/V378 ring betikleri — birebir emülatör kanıtı"
+
+delta_k:
+  aciklama: "verdict penceresinde EBX ^= Δk → cmp doğal geçer → 'File corrupted' HİÇ"
+  MOB:
+    ebx_ilk: "0xf3faa6e0"
+    ebx_tasarim: "0x79d9bb98"
+    delta_k: "0x8a231d78"
+    kanit: "V493 k4: REGPATCH @#128.066.700 · 128.102.513 talimat · File corrupted HİÇ"
+  SING:
+    ebx_ilk: "0x8128c1fc"
+    ebx_tasarim: "0x0702c7c1"
+    delta_k: "0x862a063d"
+    kanit: "V493 s4: NtRaiseHardError HİÇ · post-el-sıkışma SEH-devamı"
+  orijinal_dosya_notu: "orijinal (yamasız) DLL'de Δk=0 → kapı doğal geçer (V493-B canlı kanıt: 57+ dk)"
+
+kozcrc:
+  algoritma: "CrcLayout.h — ROL7 sarmal-anahtarlı XOR kayıtları · PE-header çapası · geri-yürüyüş"
+  tablo_ofset: "0x4236ed"
+  seed: "0x66d152a1"
+  kayit0:
+    kapsam: "[0x120, +0x390fd4)"
+    crc_orijinal: "0x00946bfb"
+    crc_yamali: "0x2f089a8a"
+  v524_v525_fark: "40 bayt @0x4236f5"
+  v525_sha: "9a301b1d9c9ca730..."
+  kanit: "V525: ileri-yürüyüş doğrulaması 4/4 EŞLEŞİYOR"
+
+import_anahtarlari:
+  y17_formul: "enc[i] = pt[i] XOR uint8(rotl32(key,i) + i)"
+  referans_key_351: "0xADF33A3C @ham 0x10D80B"
+  referans_key_394_all: "0x7114E936 @ham 0x11BD4C2 (5.617 string, 13 DLL)"
+
+sing_isim_kdf:
+  seed: "0x343c3dc2 (444 isim)"
+  kanit: "bolumler.yaml SING profili"

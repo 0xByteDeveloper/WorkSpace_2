@@ -1,0 +1,58 @@
+// vmp/diagnostics/boru.hpp — unpack boru hattı + rapor üretimi (cli.py + manifest.py).
+#pragma once
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "vmp/core/kb.hpp"
+#include "vmp/core/types.hpp"
+#include "vmp/pe/pe32.hpp"
+
+namespace vmp {
+
+/// Boru hattı aşamaları (cli.BUTUN_ASAMALAR).
+struct Asamalar {
+    bool tespit = true;
+    bool lzma = true;
+    bool surum = true;
+    bool bolum = true;
+    bool import = true;
+    bool oep = true;
+    bool tohum = true;
+    bool okv = true;
+    bool idata = true;
+    bool strings = true;
+
+    static Asamalar hepsi() { return Asamalar{}; }
+    static Asamalar yalniz(const std::string& ad);
+    std::string etiketler() const;
+};
+
+struct BoruSonuc {
+    std::string girdi_sha256;
+    uint64_t girdi_boyut = 0;
+    bool hata = false;
+    std::string hata_asama;
+    std::string hata_neden;
+    // insan-okur özet satırları
+    std::vector<std::string> ozet_satirlari;
+    // üretilen dosyalar (ad → baytlar; kum havuzuna yazılır)
+    std::map<std::string, Bytes> ciktilar;
+    // sayaçlar
+    int lzma_akis_sayisi = 0;
+    int malzesen_bolum = 0;
+    int tohum_site = 0;
+    int okv_import = 0;
+    bool altin_esit = false;
+    std::string altin_durum;
+    bool fullunpack_uretildi = false;
+    bool fullunpack_v3_uretildi = false;
+};
+
+/// Ana boru hattı: dosya → teşhis → aç. Kanıt-izli, kum havuzlu.
+BoruSonuc boru_hatti(const std::string& girdi_yolu, const Asamalar& asamalar,
+                     const KB& kb, const std::string& cikti_koku,
+                     bool oep_duzurt_istegi = false);
+
+}  // namespace vmp

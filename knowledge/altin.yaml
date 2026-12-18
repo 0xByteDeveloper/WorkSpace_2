@@ -1,0 +1,100 @@
+# altin.yaml — Altın test matrisi: packed→unpacked bayt-özdeşlik hedefleri
+# Kaynak: V468-0d (tam akış eşitliği 8/8 + başlık difi + sha256 parmak izleri)
+surum: 1
+kanit_kaynagi: "V468-0b, V468-0c, V468-0d"
+
+ikililer:
+  MOB_packed:
+    yol: "work/binaries/metin2-mobware-v3.dll"
+    sha256: "60e54e0bdec01c4f58fefd56a462a72b6b50e79ecdc7f3c6f5280fca77e1aadd"
+    boyut: 7016448
+    ep_rva: "0x78777d"
+  SING_packed:
+    yol: "work/binaries/Singularity_final.dll"
+    sha256: "b978bcb6d8760106c5f2ff3bfedb555801a8a14d5cb310ad7a3a281959ace050"
+    boyut: 7280640
+    ep_rva: "0x5408d3"
+  MOB_altin:
+    yol: "work/binaries/metin2-mobware-v3.UNPACKED.dll"
+    sha256: "4bbc8e5c0eaf4d2fb1698525b9cae19e2fe01c4c80ccf0a6b63cb05d2169e7b8"
+    boyut: 12570112
+  SING_altin:
+    yol: "work/binaries/Singularity_final.UNPACKED.dll"
+    sha256: "a5f7a7bf8e3cfc741ac06b88698b8ea325388e01d9cfd6f5070a78391732a05f"
+    boyut: 12531200
+
+  IMGUIM_paketli:
+    yol: "work/vmpliproje/ImguimDemo.vmp.exe"
+    sha256: "3338c473bc26c066e88c3e9ece938d360a8784ee20639ad013f29e16708e04f7"
+    boyut: 18900992
+    ep_rva: "0xb0c175"
+  IMGUIM_orijinal:
+    yol: "work/vmpliproje/ImguimDemo.exe"
+    sha256: "042d0aff7b6fc5d814e9777ff15646e714159d37a3b44ae2d8db549b108ac56f"
+    boyut: 935424
+    ep_rva: "0x1a9b"
+
+akis_bolum_eslemesi:
+  MOB:
+    metin:
+      dst_rva: "0x1000"
+      bolum: ".text"
+      uzunluk: 1088512
+    rdata:
+      dst_rva: "0x10b000"
+      bolum: ".rdata"
+      uzunluk: 161792
+    data:
+      dst_rva: "0x133000"
+      bolum: ".data"
+      uzunluk: 125440
+    retard0:
+      dst_rva: "0x154000"
+      bolum: ".retard0"
+      uzunluk: 4177920
+  SING:
+    metin:
+      dst_rva: "0x1000"
+      bolum: ".text"
+      uzunluk: 544768
+    rdata:
+      dst_rva: "0x86000"
+      bolum: ".rdata"
+      uzunluk: 862720
+    data:
+      dst_rva: "0x159000"
+      bolum: ".data"
+      uzunluk: 375296
+    UzA0:
+      dst_rva: "0x1b6000"
+      bolum: ".UzA0"
+      uzunluk: 3467776
+
+malzelestirme_hedefleri:
+  MOB:
+    text_ham: "0x6b1000"
+    rdata_ham: "0x7bac00"
+    data_ham: "0x7e2400"
+    retard0_ham: "0x800e00"
+  SING:
+    text_ham: "0x6f1800"
+    rdata_ham: "0x776800"
+    data_ham: "0x849200"
+    UzA0_ham: "0x8a4c00"
+
+kabul_kurali: "aracın yeniden-inşa ettiği dosyanın sha256'ı ilgili altın değerine EŞİT olmalı (bayt-özdeşlik — en güçlü regresyon testi)"
+
+
+imguim_cift_kabul_v471:
+  not: "IMGUIM için bayt-özdeş altın MÜMKÜN DEĞİL (paketli düzen 10 bölüm, özgün 8; VMProtect başlığı yeniden yazdı) — kabul BÖLÜM-DÜZEYİ: veri bölümleri bayt-özdeş + .text difi ölçülmüş sabitlere eşit + CRT 32/32"
+  veri_bolumleri_ozdes:
+    - ".data"
+    - ".tls"
+    - ".00cfg"
+  text_dif_sabitleri:
+    ham_fark_bayt: 2284
+    islev_bolge_sayisi: 162
+    import_jmp_ff25: 4
+    import_call_ff15: 149
+  crt_rva: "0xb1dcd"
+  kanit: "V471-0b/0c · scripts/v471_0a/0b/0c_kesif.py · tests/test_surum.py"

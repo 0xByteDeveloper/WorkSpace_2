@@ -1,0 +1,26 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "linux-release",
+      "displayName": "Linux Release (gcc)",
+      "generator": "Unix Makefiles",
+      "binaryDir": "build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "linux-unicorn",
+      "displayName": "Linux Release + unicorn livestep",
+      "inherits": "linux-release",
+      "cacheVariables": {
+        "UNICORN_HINT": "/home/z/my-project/work/deps/unicorn-install"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "linux-unicorn", "configurePreset": "linux-unicorn" }
+  ]
+}

@@ -1,0 +1,48 @@
+# lzma.yaml — LZMA katmanı + PACKER_INFO yapısı (5-adım reçetenin çekirdeği)
+# Kaynak: Y16 (kaynak-okuma) · Y22 (taç reçete) · V468-0b/0d canlı doğrulama
+surum: 1
+kanit_kaynagi: "Y16, Y22, V328-V334, V468-0b, V468-0d"
+
+format:
+  paketleyici: "LZMA level=9, dictSize=1<<24, writeEndMark (motor 3.5.1 kaynağı)"
+  props_bayt: "5d 00 00 00 01"
+  props_ayri: true
+  akis_baslik: yok
+  akis_boyut_alani: yok
+  son_isaret: end-marker
+  statik_cozum: "lzma.LZMADecompressor(format=FORMAT_RAW, filters=[FILTER_LZMA1, dict 1<<24, lc3, lp0, pb2])"
+
+filtreler:
+  id: FILTER_LZMA1
+  dict_size: 16777216
+  lc: 3
+  lp: 0
+  pb: 2
+
+packer_info:
+  sihirli_deger: 4278068480       # 0xFACE0100 (Faces magic — tablo kimliği için ek kanıt)
+  girdi_boyut: 8
+  yapi: "uint32 Src (RVA uzayı!) + uint32 Dst"
+  src_uzay: RVA
+  src_uzay_not: "Canlı ölçüm V468-0b: her iki dosyada Src RVA yorumu tabloyu buldu; ham-ofset yorumu yedek aday olarak denenir"
+  ilk_girdi: "Src=props_RVA, Dst=5 (props bayt sayısı)"
+  son_girdi: "Src=akışın RVA'sı, Dst=hedef bölüm VA'sı"
+  sonlandirma: "src ham uzaya eşlenemeyen ilk girdide dizi biter; sonrası şifreli/rastgele bölge (V468-0b Ö3)"
+  tarama_deseni: "dosyada <uint32 props_RVA><uint32 00000005> 8 bayt deseni"
+  tarama_yedek: "aynı desen props_ham_ofset ile de denenir (aile-dışı varyasyon sigortası)"
+
+referans_olcumler_v468:
+  MOB:
+    props_ham: "0x1978c3"
+    tablo_ham: "0x22f86c"
+    akis_sayisi: 4
+  SING:
+    props_ham: "0x202ed9"
+    tablo_ham: "0x255789"
+    akis_sayisi: 4
+
+tuzaklar:
+  - "img/ham uzayı dersi (V335): akışlar ve tablolar HAM ofsette okunur; RVA-uzayı görüntüsünden okuma sessizce sıfır döndürür"
+  - "LZMA-ALONE 13-baytlık başlık ARAMAZ — format başlıksız (Y16: S1-S4 taramalarının boş çıkma nedeni)"
+  - "decode boş çıktı = hata sayılır (katı mod); end-marker yoksa decompressor zaten durur"
+  - " bellek güvenliği: decompress max_length üst sınırı zorunlu (bozuk akışta RAM patlaması)"

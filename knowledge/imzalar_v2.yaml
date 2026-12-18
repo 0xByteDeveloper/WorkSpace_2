@@ -1,0 +1,206 @@
+# imzalar_v2.yaml — SÜRÜM MATRİSİ (V471): profil parmak izleri + dayanıklılık
+# Kaynak: V466-1 + V467 (7/7) + V468-0b/0d (aile) + V471-0a/0b/0c (IMGUIM, Ö27-Ö43)
+#          + V473-0/1 (SING2 = Singularity.vmp.dll .fyb ailesi, Ö44-Ö51)
+#          + V473-0/1 (SING2 = Singularity.vmp.dll .fyb ailesi, Ö44-Ö51)
+surum: 2
+kanit_kaynagi: "V468-0b/0d, V471-0a/0b/0c, V473-0/1"
+
+amac: "S1-S5 imzalarının ve profil parmak izinin sürüm/profil ekseninde dayanıklılık tablosu; universalAllver 12 örnek gelince ekseni doldurur"
+
+motor_uyumlulugu:
+  not: "Dört gerçek örnekte (MOB/SING/IMGUIM/SING2) motor çekirdeği özdeş — 3.5.1-türevi hat"
+  sabitler:
+    - "props bayt 5d 00 00 00 01 — dört örnekte de dosyada TEK konum (MOB 0x1978c3 · SING 0x202ed9 · IMGUIM 0xbd6cae · SING2 0x72c68e)"
+    - "PACKER_INFO girdi biçimi <uint32 Src=RVA><uint32 Dst>; girdi[0]={props_RVA,5}; ilk geçersiz Src'ta dizi biter"
+    - "LZMA1 FORMAT_RAW · dict 1<<24 · lc=3 lp=0 pb=2 · end-marker'lı boyutsuz akış"
+    - "malzemeleştirme: yeni_rsz=len(akis) 0x200 hizalı · ham uçtan sıralı append · EP dokunulmaz"
+    - "akış kaynağı RVA→ham dönüşümüyle okunur; img-uzayı okuma sessiz sıfır üretir (V335)"
+  surum_belirleme:
+    not: "dosya içinde güvenilir sürüm dizesi YOK — '3.6/3.7/3.8' bulguları şifreli bölgede rastgele baytlar (Ö32)"
+    yapisal_hukum: "üç örnekte çekirdek özdeş → aynı motor hattı; sürüm ekseni yalnız external örnek kümesiyle kapanır"
+
+profil_parmak_izi:
+  not: "özgün dosyadan ölçülebilir yapısal alanlar — bayt imzası değil (S ilkeleri)"
+  alanlar:
+    - "dll_bayragi: IMAGE_FILE_DLL (S5)"
+    - "akis_sayisi: PACKER_INFO girdisinden (props hariç)"
+    - "rsz0_bolum_sayisi: vsz>0 & rsz=0 bölüm sayısı (S1)"
+    - "ad_ailesi: .retard*/.UzA*/.vmp* eşleşmesi (S4) — yoksa 'yok'"
+    - "kalici_iat_bolumu: küçük ham bölüm (rsz<=0x1000) dword'ları geçerli RVA"
+    - "idata_bolumu: .idata adlı bölüm var (özgün import dizini — rsz=0 ise akışta)"
+    - "reloc_bolumu: .reloc bölümü var"
+    - "rsrc_bolumu: .rsrc bölümü korunmuş"
+    - "vm_akisli_bolum_sayisi: akış hedefi VMP-ekli büyük bölüm (vsz>=0x100000, standart-ad-dışı)"
+    - "ep_bolumu_ham_rsz: EP bölümünün ham boyutu (S3)"
+
+profiller:
+  MOB:
+    aciklama: "çağrı-başına IAT · .retard* · kalıcı IAT yok"
+    dll_bayragi: 1
+    akis_sayisi: 4
+    ad_ailesi: ".retard"
+    kalici_iat_bolumu: 0
+    idata_bolumu: 0
+    reloc_bolumu: 1
+    rsrc_bolumu: 1
+    vm_akisli_bolum_sayisi: 1
+    kanit: "V468-0b/0d canlı ölçüm"
+  SING:
+    aciklama: ".UzA1 kalıcı IAT işaretçi tablosu + isim-KDF SEED"
+    dll_bayragi: 1
+    akis_sayisi: 4
+    ad_ailesi: ".UzA"
+    kalici_iat_bolumu: 1
+    idata_bolumu: 0
+    reloc_bolumu: 1
+    rsrc_bolumu: 1
+    vm_akisli_bolum_sayisi: 1
+    kanit: "V468-0b/0c canlı ölçüm (Ö11)"
+  IMGUIM:
+    aciklama: "import-koruma profili: IAT çağrıları koçanla değişti (ff25/ff15→push/e8), .idata yok-edildi (%62,8), EP thunk VM'ye yönlendi; EXE"
+    dll_bayragi: 0
+    akis_sayisi: 7
+    ad_ailesi: "yok"
+    kalici_iat_bolumu: 1
+    idata_bolumu: 1
+    reloc_bolumu: 0
+    rsrc_bolumu: 1
+    vm_akisli_bolum_sayisi: 1
+    kanit: "V471-0a/0b/0c (Ö27-Ö43) — ilk aile-dışı canlı örnek"
+  SING2:
+    aciklama: "Singularity'ın ikinci paketlemesi (.fyb ailesi): kalıcı IAT .fyb1 (32 hedef→.fyb2 EP-bölümü, .UzA1 rol paraleli 30/31) · reloc KORUNMUŞ (185 HIGHLOW — eski SING ile özdeş) · .rsrc 3/512 bayt farklı · aynı yazılım soyu (xinput1_1-4 + sbiedll + metin2_map_c1 + 250_pack_python) FARKLI bina (.text 4K-blok örtüşmesi eski özgünle 0/204)"
+    dll_bayragi: 1
+    akis_sayisi: 4
+    ad_ailesi: ".fyb"
+    kalici_iat_bolumu: 1
+    idata_bolumu: 0
+    reloc_bolumu: 1
+    rsrc_bolumu: 1
+    vm_akisli_bolum_sayisi: 1
+    kanit: "V473-0/1 canlı ölçüm (Ö44-Ö51) — kullanıcı teslimi, özgün çift YOK → yapısal iç-tutarlılık kanıtı"
+
+ornekler:
+  MOB_gercek:
+    yol: "work/binaries/metin2-mobware-v3.dll"
+    sha256: "60e54e0bdec01c4f58fefd56a462a72b6b50e79ecdc7f3c6f5280fca77e1aadd"
+    boyut: 7016448
+    profil: "MOB"
+    tespit: "PACKED kesin (5/5)"
+  SING_gercek:
+    yol: "work/binaries/Singularity_final.dll"
+    sha256: "b978bcb6d8760106c5f2ff3bfedb555801a8a14d5cb310ad7a3a281959ace050"
+    boyut: 7280640
+    profil: "SING"
+    tespit: "PACKED kesin (5/5)"
+  SING2_gercek:
+    yol: "work/binaries/Singularity.vmp.dll"
+    sha256: "ec54b642cbf5d166210a8523df3b902750f23bb60ad27ab99e3a49f352dc8832"
+    boyut: 9659904
+    profil: "SING2"
+    tespit: "PACKED kesin (5/5 — .fyb ailesi KB'ye eklendi V473)"
+  IMGUIM_paketli:
+    yol: "work/vmpliproje/ImguimDemo.vmp.exe"
+    sha256: "3338c473bc26c066e88c3e9ece938d360a8784ee20639ad013f29e16708e04f7"
+    boyut: 18900992
+    profil: "IMGUIM"
+    tespit: "PACKED muhtemel (3/5) — aile-dışı doğru davranış: S1/S2/S3 yapısal evet, S4/S5 aile-özgü hayır"
+  IMGUIM_orijinal:
+    yol: "work/vmpliproje/ImguimDemo.exe"
+    sha256: "042d0aff7b6fc5d814e9777ff15646e714159d37a3b44ae2d8db549b108ac56f"
+    boyut: 935424
+    profil: "yok (özgün — çift doğrulama referansı)"
+    tespit: "TEMIZ"
+
+imguim_cift_dogrulama:
+  not: "V471-0b/0c ölçümleri — çift (paketli+özgün) elde bulunduğu için ilk KEZ sanallaştırma ayak izi ölçülebildi"
+  veri_bolumleri_bayt_ozdes:
+    - ".data"
+    - ".tls"
+    - ".00cfg"
+  akis_uzunluklari:
+    text: 752128
+    rdata: 143360
+    data: 1536
+    idata: 8192
+    tls: 1024
+    cfg00: 512
+    okv: 10378752
+  text_dif:
+    ham_fark_bayt: 2284
+    ham_fark_oran_yuzde: 0.304
+    islev_bolge_sayisi: 162
+    islev_bolge_toplam_bayt: 3667
+    import_jmp_ff25: 4
+    import_call_ff15: 149
+    diger_opcode: 9
+    degisen_oran_yuzde: 0.49
+  rdata_dif:
+    fark_bayt: 809
+    bolge_sayisi: 8
+  idata_dif:
+    fark_bayt: 5147
+    fark_oran_yuzde: 62.83
+    bolge_sayisi: 146
+  crt:
+    rva: "0xb1dcd"
+    bayt32: "e8950df5ffe9b1fdffffcccc558bec83610400836108008b45088941048bc1c7"
+    cozulmus_textte_bayt_ozdes: 1
+  ep_thunk:
+    rva: "0x1a9b"
+    orijinal_hedef_rva: "0xb1dcd"
+    yeni_hedef_rva: "0x27efd7"
+    yeni_hedef_bolum: ".Okv"
+  kalici_iat:
+    bolum: ".x'"
+    dword_sayisi: 256
+    vm_bolumune_isaret: 19
+    sifir: 236
+  tohum_siteleri:
+    okv: 825
+    ep_bolumu_9M: 771
+
+universalallver:
+  durum: "bekliyor"
+  gereken_ornek: 12
+  kapsam: "VMProtect 3.5.1-3.9.4 arası sürümlerle paketlenmiş örnekler (kullanıcı girdisi — vmpliproje.rar teslimi IMGUIM profiliyle başladı; Singularity.vmp.dll SING2 profiliyle 2/12)"
+  amac: "her örnek için: S1-S5 + parmak izi alanları + profil sınıflaması → sürüm-başına dayanıklılık tablosu; sürüm belirleme yalnız bu eksenle kapanır"
+
+sing2_olcumler:
+  not: "V473-0/1 ölçümleri — özgün çift YOK; kanıt: iç-tutarlılık + eski SING_final referansıyla yapısal paralellik"
+  akis_uzunluklari:
+    text: 837120
+    rdata: 700928
+    data: 6191616
+    fyb0: 3585024
+  oep:
+    aday_rva: "0xc81a0"
+    prolog: "558bec837d0c0175"
+    imza: "DllMain maskeli (83 7D 0C 01 75 — SING cmp varyantıyla aynı)"
+    tek_aday: 1
+    kanit: "Ö45 — aile-bilinen değerle eşleşme yok (sha KB'de değil); insan onayı bekler (B6)"
+  kalici_iat_fyb1:
+    dword_sayisi: 640
+    nonzero: 35
+    gecerli_rva: 32
+    hepsi_ep_bolumu_fyb2: 32
+    hedef_aralik: "0xaeb224-0x13e9832"
+    rol_paraleli_eski: ".UzA1→.UzA2 30/31 — birebir aynı yapısal rol"
+  reloc:
+    blok_sayisi: 122
+    tip3_highlow: 185
+    eski_sing_tip3: 185
+    kanit: "reloc KORUNMUŞ — 0x1337 tek tip1 işaretleyici, bloklar gerçek"
+  rsrc:
+    fark_bayt: 3
+    toplam: 512
+    kanit: "aynı yazılım soyu; VMProtect kaynakları yeniden kurar (Ö34)"
+  tohum:
+    site_sayisi: 2719
+    vm_bolumu: ".fyb0"
+    tramplen: "0xa40fb1 (318 uzak-zincir)"
+    sinif_dagilimi: {jmp_ebp: 1894, push_ebp_ret: 507, uzak_zincir: 318}
+  kimlik_dizileri:
+    - "xinput1_1..1_4.dll + xinput9_1_0.dll (.rdata) — MOB xinput×6 paraleli"
+    - "sbiedll.dll (.fyb0) — MOB .retard0 sbiedll paraleli (Sandboxie taraması)"
+    - "[Singularity] · Metins (Mythic/Legendary/Rare) · metin2_map_c1 · 250_pack_python"
+    - "CRT dizileri: TLOSS/SING/DOMAIN error (.fyb0 — MSVC CRT sabit dizileri, SING adıyla çakışma rastlantısı)"

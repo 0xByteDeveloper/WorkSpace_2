@@ -1,0 +1,117 @@
+// vmp/pe/pe32.cpp — pe32.py birebir çevirisi.
+#include "vmp/pe/pe32.hpp"
+
+#include <algorithm>
+#include <cstring>
+
+#include "vmp/core/hexutil.hpp"
+
+namespace vmp {
+
+static uint16_t rd16(const Bytes& v, size_t o) {
+    uint16_t x;
+    memcpy(&x, v.data() + o, 2);
+    return x;
+}
+static uint32_t rd32(const Bytes& v, size_t o) {
+    uint32_t x;
+    memcpy(&x, v.data() + o, 4);
+    return x;
+}
+
+PE32::PE32(Bytes veri_) : veri(std::move(veri_)) {
+    const Bytes& v = veri;
+    if (v.size() < 0x40 || v[0] != 'M' || v[1] != 'Z')
+        throw PEHata("MZ imzası yok");
+    e_lfanew = rd32(v, 0x3c);
+    if (size_t(e_lfanew) + 24 > v.size() ||
+        memcmp(v.data() + e_lfanew, "PE\0\0", 4) != 0)
+        throw PEHata("PE imzası yok");
+    n_bolum = rd16(v, e_lfanew + 6);
+    karakteristik = rd16(v, e_lfanew + 22);
+    uint16_t opt_boyut = rd16(v, e_lfanew + 20);
+    uint32_t opt = e_lfanew + 24;
+    uint16_t sihirli = rd16(v, opt);
+    if (sihirli != 0x10b)
+        throw PEHata("PE32 değil (sihirli 0x" + hex_yaz(v.data() + opt, 2) + ")");
+    ep_rva = rd32(v, opt + 16);
+    goruntu_tabani = rd32(v, opt + 28);
+    dosya_hizalama = rd32(v, opt + 36);
+    if (dosya_hizalama == 0) dosya_hizalama = 0x200;
+    dll = (karakteristik & 0x2000) != 0;
+
+    uint32_t bt = opt + opt_boyut;
+    for (uint16_t i = 0; i < n_bolum; ++i) {
+        uint32_t o = bt + uint32_t(i) * 40;
+        if (size_t(o) + 40 > v.size()) break;
+        Bolum b;
+        size_t ad_uz = 0;
+        while (ad_uz < 8 && v[o + ad_uz] != 0) ++ad_uz;
+        b.ad.assign(reinterpret_cast<const char*>(v.data() + o), ad_uz);
+        b.vsz = rd32(v, o + 8);
+        b.va = rd32(v, o + 12);
+        b.rsz = rd32(v, o + 16);
+        b.ham = rd32(v, o + 20);
+        b.tablo_ofset = o;
+        b.karakteristik = rd32(v, o + 36);
+        bolumler.push_back(std::move(b));
+    }
+}
+
+std::optional<uint32_t> PE32::rva_ham(uint32_t rva) const {
+    for (const auto& b : bolumler) {
+        uint32_t aralik = std::max(std::max(b.vsz, b.rsz), uint32_t(1));
+        if (b.va <= rva && rva < b.va + aralik) {
+            uint32_t d = rva - b.va;
+            if (d < b.rsz) return b.ham + d;
+            return std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<uint32_t> PE32::ham_rva(uint32_t ham) const {
+    for (const auto& b : bolumler) {
+        if (b.rsz > 0 && b.ham <= ham && ham < b.ham + b.rsz)
+            return b.va + (ham - b.ham);
+    }
+    return std::nullopt;
+}
+
+const Bolum* PE32::ep_bolumu() const {
+    for (const auto& b : bolumler)
+        if (b.va <= ep_rva && ep_rva < b.va + std::max(b.vsz, uint32_t(1)))
+            return &b;
+    return nullptr;
+}
+
+std::vector<const Bolum*> PE32::rsz0_bolumler() const {
+    std::vector<const Bolum*> out;
+    for (const auto& b : bolumler)
+        if (b.vsz > 0 && b.rsz == 0) out.push_back(&b);
+    return out;
+}
+
+const Bolum* PE32::vm_akis_bolumu() const {
+    const Bolum* en_iyi = nullptr;
+    for (const auto& b : bolumler)
+        if (b.rsz >= 0x100000 && (!en_iyi || b.rsz > en_iyi->rsz)) en_iyi = &b;
+    return en_iyi;
+}
+
+const Bolum* PE32::metin_bolumu() const { return bolum(".text"); }
+
+const Bolum* PE32::bolum(const std::string& ad) const {
+    for (const auto& b : bolumler)
+        if (b.ad == ad) return &b;
+    return nullptr;
+}
+
+const Bolum* PE32::aile_bolumu(const std::vector<std::string>& aileler) const {
+    for (const auto& b : bolumler)
+        for (const auto& aile : aileler)
+            if (ile_baslar(b.ad, aile)) return &b;
+    return nullptr;
+}
+
+}  // namespace vmp

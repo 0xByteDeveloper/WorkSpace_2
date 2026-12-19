@@ -137,6 +137,19 @@ crc_algoritmasi:
   cxx_karsiligi: "WorkSpace_2 src/unpack/integrity.cpp vmp_crc32 — BİREBİR (reflected, init=0, xorout=~0) · R4/R5 kanıtlı · kaynak bu eşleşmeyi BAĞIMSIZ DOĞRULAR"
   saklama: "CRCValueCryptor (crypto.h) — Address/Size/Hash alanlarını salt'lı dönüşümle saklar (gizleme, hash değil)"
 
+# ── CRC tablo semantiği (G2 araştırması — 19.12.2026, sed-doğrulanmış) ───────
+crc_tablo_semantigi:
+  arastirma_raporu: "reports/arastirma/G2_crc_kesif_2026-12-19.md"
+  varlık_koşulu: "image-CRC tablosu (runtime_crc_table_) YALNIZ cpMemoryProtection açıkken yazılır (il.cc:4673-4678)"
+  kayit_yapisi: "CRCInfo{address,size,hash}=12B · hash=CalcCRC · kayıtlar KARIŞTIRILIR (files.cc:2987) · tablo rastgele dword dolgusu (files.cc:3010)"
+  parca_boyutlari: "bölge parçası = 0x1000 - (rand()&0xff) → [3841,4096] (intel.cc:21447) · kendi-CRC kayıtları 12k (intel.cc:21460)"
+  crc_cryptor_kimligi: "crc_cryptor_ = ValueCryptor + TEK ccXor,rand32() komutu (il.cc:4492-4494) — durumsuz tek-XOR; FACE_CRC_INFO_SALT = item(0).value() (intel.cc:21981)"
+  tutarsizlik_notu: "bu sızıntı ağacında IntelRuntimeCRCTable yazıcısı (addr/size ValueCryptor-XOR + hash 0-hash) ile runtime okuyucusu (CRCValueCryptor ROL7, üç alan) ÇELİŞİR — yamalanmış ağaç etkisi; 3.9.4'te farklı olabilir"
+  surum_evrimleri:
+    v351: "res = v ^ k; k' = rotl(k,7) ^ res (crypto.h:378-383 — loader_meta CrcDegerSifreleyici)"
+    v394_koz: "res = v ^ k; k' = rol7(k ^ v) (KozCRC V525 fixture-kanıtlı — integrity.cpp)"
+  olculen_negatif: "MOB 1.80M·IMGUIM 4.34M·V524 1.30M aday → 0 tablo: üçünde de cpMemoryProtection KAPALI (SECTION_INFO yokluğu + disk-CRC tetiklemesiyle tutarlı) — 'manipulated file' bu ailede disk-CRC katmanıdır (ÇÖZÜLDÜ)"
+
 # ── String koruması ─────────────────────────────────────────────────────────
 string_korumasi:
   api_konumu: "runtime/string_manager.cc:16-25"

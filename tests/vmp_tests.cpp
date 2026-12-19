@@ -18,6 +18,7 @@
 #include "vmp/unpack/bolum.hpp"
 #include "vmp/unpack/import.hpp"
 #include "vmp/unpack/integrity.hpp"
+#include "vmp/unpack/loader_meta.hpp"
 #include "vmp/unpack/lzma.hpp"
 #include "vmp/vm/devirt.hpp"
 #include "vmp/vm/tohum.hpp"
@@ -389,6 +390,95 @@ static void test_delta_k() {
             "hesaplayıcı");
 }
 
+// ── 10) loader_meta (G1) — şema + CRCValueCryptor ──────────────────────────
+static void test_loader_meta() {
+    printf("[loader-meta]\n");
+    // a) CRCValueCryptor: kaynak crypto.h:373-395 birebir portu.
+    //    Python bağımsız-çiftleme vektörü (rotl7 geri-besleme).
+    CrcDegerSifreleyici s(0x12345678u);
+    uint32_t e1 = s.sifrele(0xdeadbeefu);
+    uint32_t e2 = s.sifrele(0xcafebabeu);
+    uint32_t e3 = s.sifrele(0x13579bdfu);
+    KONTROL(e1 == 0xcc99e897u, "cryptor sifrele#1 (kaynak formülü)");
+    KONTROL(e2 == 0x0e783858u, "cryptor sifrele#2 (ROL7 zincir)");
+    KONTROL(e3 == 0x9ae85203u, "cryptor sifrele#3");
+    CrcDegerSifreleyici d(0x12345678u);
+    KONTROL(d.coz(e1) == 0xdeadbeefu && d.coz(e2) == 0xcafebabeu &&
+                d.coz(e3) == 0x13579bdfu,
+            "cryptor gidiş-dönüş (Encrypt→Decrypt aynı tohumla)");
+    // b) seed türetimi: Decrypt ilk adımı res = v ^ k → k = v ^ res
+    KONTROL(crc_seed_turet(e1, 0xdeadbeefu) == 0x12345678u,
+            "seed geri-kazanımı");
+    // c) CRC kayıt çözümü + referans görüntü doğrulaması (sentetik PE)
+    {
+        Bytes dosya = sentetik_pe_uret(0x1000, 0x1000, {});
+        uint32_t alan_bas = 0x500, alan_boyut = 0x200;  // .text ham içinde
+        uint32_t hash = crc32_hesapla(dosya.data() + alan_bas, alan_boyut);
+        // tablo: 1 gerçek kayıt + {0,0,0} sonlandırıcı (şifreli)
+        CrcDegerSifreleyici s2(0xA5A5A5A5u);
+        Bytes tablo;
+        auto yaz = [&](uint32_t v) {
+            uint8_t b[4];
+            memcpy(b, &v, 4);
+            tablo.insert(tablo.end(), b, b + 4);
+        };
+        yaz(s2.sifrele(alan_bas));
+        yaz(s2.sifrele(alan_boyut));
+        yaz(s2.sifrele(hash));
+        yaz(s2.sifrele(0));
+        yaz(s2.sifrele(0));
+        yaz(s2.sifrele(0));
+        size_t tablo_ham = 0x1000;  // .text sonu — kapsam dışı
+        memcpy(dosya.data() + tablo_ham, tablo.data(), tablo.size());
+        PE32 pe(dosya);
+        std::vector<int> eslesme;
+        auto kayitlar = crc_tablo_coz(pe, uint32_t(tablo_ham), 3,
+                                      0xA5A5A5A5u, dosya, eslesme);
+        // kayıt#0 + sonlandırıcı kaydı (eslesme=-1) → 2 kayıt döner
+        KONTROL(kayitlar.size() == 2 && eslesme.size() == 2 &&
+                    eslesme[0] == 1,
+                "CRC kayıt: şema çözümü + Hash=CalcCRC(aralık) eşleşti");
+        if (!kayitlar.empty())
+            KONTROL(kayitlar[0].address == alan_bas &&
+                        kayitlar[0].size == alan_boyut &&
+                        kayitlar[0].hash == hash,
+                    "CRC kayıt alanları (Address/Size/Hash) doğru çözüldü");
+        // yanlış seed → Hash eşleşmez ya da sınır dışı (negatif test)
+        std::vector<int> eslesme2;
+        auto kayitlar2 = crc_tablo_coz(pe, uint32_t(tablo_ham), 3,
+                                       0xDEADBEEFu, dosya, eslesme2);
+        bool negatif_olumsuz =
+            kayitlar2.empty() || eslesme2.empty() || eslesme2[0] != 1;
+        KONTROL(negatif_olumsuz,
+                "yanlış seed → eşleşme yok (negatif test)");
+    }
+    // d) sentetik PACKER_INFO keşfi: props çapası + {props,5} deseni
+    {
+        // .text içine props baytları + tablo {props_rva,5},{src,dst},{0,0}
+        uint32_t text_rsz = 0x1000;
+        Bytes govde(text_rsz, 0xCC);
+        Bytes props = {0x5d, 0x00, 0x00, 0x00, 0x01};
+        uint32_t props_ham = 0x100;  // .text içinde
+        memcpy(govde.data() + props_ham, props.data(), props.size());
+        // tablo: .text içinde props+0x100 konumunda
+        uint32_t tablo_ham_ic = 0x400;
+        uint32_t props_rva = 0x1000 + props_ham;  // .text va=0x1000
+        uint32_t tablo[3][2] = {{props_rva, 5}, {0x1000, 0x2000}, {0, 0}};
+        memcpy(govde.data() + tablo_ham_ic, tablo, sizeof(tablo));
+        Bytes pe_bytes = sentetik_pe_uret(text_rsz, 0x1000, {});
+        // sentetik_pe .text ham verisi 0xCC dolgu — gövdeyi kopyala
+        memcpy(pe_bytes.data() + 0x400, govde.data(), govde.size());
+        PE32 pe(pe_bytes);
+        auto r = loader_meta_ayristir(pe);
+        bool packer_buldu = false;
+        for (const auto& t : r.tablolar)
+            if (t.tur == "PACKER_INFO" && t.bulundu) packer_buldu = true;
+        KONTROL(packer_buldu, "sentetik PACKER_INFO keşfi (props çapası)");
+        KONTROL(r.packer.size() == 2,
+                "PACKER_INFO: {props,5} + 1 akış kaydı (sonlandırıcı hariç)");
+    }
+}
+
 // ── entegrasyon: gerçek fixture'lar ────────────────────────────────────────
 static void entegrasyon(const std::string& kok, const KB& kb) {
     namespace fs = std::filesystem;
@@ -515,6 +605,56 @@ static void entegrasyon(const std::string& kok, const KB& kb) {
             printf("  çift fixture yok — atlandı\n");
         }
     }
+
+    // R8: loader-meta şema ayrıştırıcı (G1 — ölçülmüş gerçeklik)
+    printf("[entegrasyon] R8 loader-meta şema (kaynak profili)…\n");
+    {
+        struct Olcum {
+            const char* dosya;
+            uint32_t tablo;
+            int kayit;
+        };
+        const Olcum olculer[] = {
+            {"metin2-mobware-v3.dll", 0x22f86c, 5},
+            {"Singularity.vmp.dll", 0x8b8514, 5},
+            {"ImguimDemo.vmp.exe", 0x26bb5c, 8},
+        };
+        for (const auto& o : olculer) {
+            std::string yol = fx + "/" + o.dosya;
+            if (!fs::exists(yol)) continue;
+            auto v = dosya_oku(yol);
+            PE32 pe(*v);
+            auto r = loader_meta_ayristir(pe);
+            bool packer = false;
+            int kayit = 0;
+            uint32_t tablo = 0;
+            for (const auto& t : r.tablolar)
+                if (t.tur == "PACKER_INFO" && t.bulundu) {
+                    packer = true;
+                    kayit = t.kayit_sayisi;
+                    tablo = t.tablo_ham;
+                }
+            printf("  %s: packer=%s kayit=%d tablo=%s (ölçüm: %d @%s)\n",
+                   o.dosya, packer ? "OK" : "yok", kayit,
+                   hex0x(tablo).c_str(), o.kayit, hex0x(o.tablo).c_str());
+            KONTROL(packer && kayit == o.kayit && tablo == o.tablo,
+                    std::string("R8 ") + o.dosya +
+                        " PACKER_INFO şema-çözümü (lzma aşamasıyla tutarlı)");
+        }
+        // CRC-info katman bilgisi dürüst raporlanmalı (seed yok → çözüm yok)
+        {
+            auto v = dosya_oku(fx + "/metin2-mobware-v3.dll");
+            if (v) {
+                PE32 pe(*v);
+                auto r = loader_meta_ayristir(pe);
+                const TabloBulgu* crc = nullptr;
+                for (const auto& t : r.tablolar)
+                    if (t.tur == "CRC_INFO") crc = &t;
+                KONTROL(crc && !crc->bulundu && !crc->notlar.empty(),
+                        "R8b CRC_INFO: seed yok → dürüst 'çözülmedi' (uydurma yok)");
+            }
+        }
+    }
 }
 
 int main(int argc, char** argv) {
@@ -531,6 +671,7 @@ int main(int argc, char** argv) {
     test_lzma();
     test_bolum();
     test_delta_k();
+    test_loader_meta();
 
     // knowledge yükle + doğrula
     printf("[knowledge]\n");

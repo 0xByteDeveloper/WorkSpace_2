@@ -1,0 +1,31 @@
+vmp-suite test paketi (kök: ..)
+==========================================
+[mini-YAML]
+[hexutil]
+[pe32]
+[x86mini]
+[y17]
+[kozcrc]
+[lzma]
+[bolum]
+[delta-k]
+[loader-meta]
+[knowledge]
+[entegrasyon] R1 matris…
+  örnek 5 · tamam 5
+[entegrasyon] R2 MOB altın unpack…
+  altın: sha256 BİREBİR ✓ (bayt-özdeş altın)
+[entegrasyon] R3 SING altın unpack…
+  altın: sha256 BİREBİR ✓ (bayt-özdeş altın)
+[entegrasyon] R4/R5 KozCRC loader V524/V525…
+  kayıt#0 crc(V524-içerik)=0x2f089a8a · δ-pencere 40 bayt [0x4236f5,0x42371c]
+  kayıt#0 crc(ORIGINAL)=0x946bfb
+[entegrasyon] R6 Δk — birim testte kapsandı
+[entegrasyon] R7 IMGUIM çift koçan geri-yazımı…
+  .text fark: 2284 → 53 · kapanan 408
+[entegrasyon] R8 loader-meta şema (kaynak profili)…
+  metin2-mobware-v3.dll: packer=OK kayit=5 tablo=0x22f86c (ölçüm: 5 @0x22f86c)
+  Singularity.vmp.dll: packer=OK kayit=5 tablo=0x8b8514 (ölçüm: 5 @0x8b8514)
+  ImguimDemo.vmp.exe: packer=OK kayit=8 tablo=0x26bb5c (ölçüm: 8 @0x26bb5c)
+==========================================
+geçti: 73 · kaldı: 0

@@ -10,6 +10,7 @@
 #include "vmp/diagnostics/boru.hpp"
 #include "vmp/emulator/livestep.hpp"
 #include "vmp/unpack/integrity.hpp"
+#include "vmp/unpack/loader_meta.hpp"
 #include "vmp/vm/tohum.hpp"
 #include "vmp/vm/x86mini.hpp"
 
@@ -26,6 +27,7 @@ static void yardim() {
     printf("                                          disk-CRC doğrula/yeniden-kodla (V525)\n");
     printf("  vmp_tool delta-k                        Δk bütünlük tablosu (V493)\n");
     printf("  vmp_tool info <dosya>                   PE + teşhis + bütünlük özeti\n");
+    printf("  vmp_tool loader-meta <dosya>             G1: loader şema tabloları (kaynak profili)\n");
     printf("  vmp_tool selftest                       yerleşik test paketi\n");
     printf("  vmp_tool livestep-durum                 unicorn motoru durumu\n");
 }
@@ -192,6 +194,63 @@ static int komut_info(const std::string& dosya) {
     return 0;
 }
 
+static int komut_loader_meta(const std::string& dosya) {
+    auto veri = vmp::dosya_oku(dosya);
+    if (!veri) {
+        fprintf(stderr, "hata: dosya okunamadı\n");
+        return 2;
+    }
+    printf("loader-meta — VMP 3.5.1 şema ayrıştırıcı (runtime/loader.h:6-113)\n");
+    printf("kaynak profil: universalObfusPublicSrc d93ef6fa… (sed-doğrulanmış)\n");
+    try {
+        vmp::PE32 pe(*veri);
+        auto r = vmp::loader_meta_ayristir(pe);
+        for (const auto& t : r.tablolar) {
+            printf("%s: ", t.tur.c_str());
+            if (t.bulundu) {
+                printf("BULUNDU · %d kayıt · tablo %s\n", t.kayit_sayisi,
+                       vmp::hex0x(t.tablo_ham).c_str());
+                printf("  doğrulama: %s\n", t.dogrulama.c_str());
+            } else {
+                printf("bulunamadı\n");
+            }
+            for (const auto& n : t.notlar) printf("  not: %s\n", n.c_str());
+        }
+        if (!r.sections.empty()) {
+            printf("SECTION_INFO kayıtları:\n");
+            for (const auto& s : r.sections)
+                printf("  addr=%s size=%s type=%s\n",
+                       vmp::hex0x(s.address).c_str(),
+                       vmp::hex0x(s.size).c_str(),
+                       vmp::hex0x(s.type).c_str());
+        }
+        if (!r.dlls.empty()) {
+            printf("DLL/IMPORT zincirleri:\n");
+            for (const auto& d : r.dlls) {
+                printf("  %s (%s): %zu import\n", d.ad.c_str(),
+                       vmp::hex0x(d.name_rva).c_str(), d.imports.size());
+                for (size_t i = 0; i < d.imports.size() && i < 4; ++i) {
+                    const auto& im = d.imports[i];
+                    printf("    name=%s addr=%s key=%s\n",
+                           vmp::hex0x(im.name).c_str(),
+                           vmp::hex0x(im.address).c_str(),
+                           vmp::hex0x(uint32_t(im.key)).c_str());
+                }
+                if (d.imports.size() > 4)
+                    printf("    … %zu daha\n", d.imports.size() - 4);
+            }
+        }
+        int bulunan = 0;
+        for (const auto& t : r.tablolar)
+            if (t.bulundu) ++bulunan;
+        printf("özet: %d/%zu tablo\n", bulunan, r.tablolar.size());
+        return 0;
+    } catch (const vmp::PEHata& e) {
+        fprintf(stderr, "hata: %s\n", e.what());
+        return 1;
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         yardim();
@@ -202,6 +261,13 @@ int main(int argc, char** argv) {
     if (komut == "matris") return komut_matris(argc, argv);
     if (komut == "kozcrc") return komut_kozcrc(argc, argv);
     if (komut == "delta-k") return komut_delta_k();
+    if (komut == "loader-meta") {
+        if (argc < 3) {
+            fprintf(stderr, "hata: dosya verilmedi\n");
+            return 2;
+        }
+        return komut_loader_meta(argv[2]);
+    }
     if (komut == "info") {
         if (argc < 3) {
             fprintf(stderr, "hata: dosya verilmedi\n");

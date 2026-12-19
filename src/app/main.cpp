@@ -6,6 +6,7 @@
 
 #include "vmp/analysis/surum.hpp"
 #include "vmp/analysis/anti_analiz.hpp"
+#include "vmp/analysis/function_analyzer.hpp"
 #include "vmp/analysis/koruma.hpp"
 #include "vmp/analysis/layer_engine.hpp"
 #include "vmp/analysis/tespit.hpp"
@@ -528,6 +529,48 @@ static int komut_referanssiz(int argc, char** argv) {
     }
 }
 
+// ── Faz-3: fonksiyon analizi — envanter + CFG + sınıflandırma ──────────────
+static int komut_fonksiyon(int argc, char** argv) {
+    std::string dosya;
+    for (int i = 2; i < argc; ++i)
+        if (dosya.empty()) dosya = argv[i];
+    if (dosya.empty()) {
+        fprintf(stderr, "hata: dosya verilmedi\n");
+        return 2;
+    }
+    try {
+        vmp::KB kb = vmp::KB::yukle("knowledge");
+        kb.dogrula();
+        auto veri = vmp::dosya_oku(dosya);
+        if (!veri) return 1;
+        vmp::PE32 pe(*veri);
+        vmp::LzmaDetay detay;
+        std::map<uint32_t, vmp::Bytes> akislar;
+        try {
+            akislar = vmp::lzma_asamasi(pe, kb, detay);
+        } catch (const vmp::HataRaporu&) {
+            // paketlenmemiş profil — raw .text kullanılır
+        }
+        auto [girisler, ozet] = vmp::referanssiz_envanter(pe, akislar);
+        auto r = vmp::fonksiyon_analizi(pe, kb, akislar, &girisler);
+        printf("fonksiyon analizi — CFG + sınıflandırma (Faz-3)\n");
+        printf("girdi: %s\n\n", dosya.c_str());
+        for (const auto& satir : r.ozet_satirlari) printf("%s\n", satir.c_str());
+        printf("\n[İLK 24 FONKSİYON]\n");
+        for (size_t i = 0; i < r.fonksiyonlar.size() && i < 24; ++i) {
+            const auto& f = r.fonksiyonlar[i];
+            printf("  %s-%s · %d talimat · %d blok · sınıf=%s\n",
+                   vmp::hex0x(f.bas_va).c_str(), vmp::hex0x(f.son_va).c_str(),
+                   f.talimat_sayisi, int(f.bloklar.size()), f.sinif.c_str());
+            printf("    %s\n", f.gerekce.c_str());
+        }
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "hata: %s\n", e.what());
+        return 1;
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         yardim();
@@ -537,6 +580,7 @@ int main(int argc, char** argv) {
     if (komut == "unpack") return komut_unpack(argc, argv);
     if (komut == "analyze") return komut_analyze(argc, argv);
     if (komut == "referanssiz-devirt") return komut_referanssiz(argc, argv);
+    if (komut == "fonksiyon") return komut_fonksiyon(argc, argv);
     if (komut == "matris") return komut_matris(argc, argv);
     if (komut == "kozcrc") return komut_kozcrc(argc, argv);
     if (komut == "delta-k") return komut_delta_k();

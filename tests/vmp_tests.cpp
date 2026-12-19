@@ -11,6 +11,7 @@
 #include "vmp/analysis/surum.hpp"
 #include "vmp/analysis/anti_analiz.hpp"
 #include "vmp/analysis/koruma.hpp"
+#include "vmp/analysis/function_analyzer.hpp"
 #include "vmp/analysis/layer_engine.hpp"
 #include "vmp/analysis/tespit.hpp"
 #include "vmp/core/disasm.hpp"
@@ -1369,6 +1370,117 @@ static void test_faz2(const std::string& kok, const KB& kb) {
     }
 }
 
+// ── 16) FAZ-3 — FunctionAnalyzer: envanter + CFG + sınıflandırma ───────────
+static void test_faz3(const std::string& kok, const KB& kb) {
+    printf("[faz3-function-analyzer]\n");
+    if (!disasm::hazir()) {
+        printf("  SKIP: zydis yok — fonksiyon analizi testi atlandı\n");
+        return;
+    }
+    // a) sentetik: native + mutation-aday + virtualization fonksiyonları
+    {
+        Bytes pe_b = sentetik_pe_uret(0x400, 0x120000, {});  // .retard0=VM adayı
+        uint8_t* t = pe_b.data() + 0x400;  // .text ham
+        size_t o = 0;
+        auto yaz = [&](const uint8_t* d, size_t n) {
+            memcpy(t + o, d, n);
+            o += n;
+        };
+        // f1 @0x1000: prolog + 12 gerçek talimat + f2'ye çağrı + ret
+        const uint8_t prolog[] = {0x55, 0x8B, 0xEC};
+        yaz(prolog, 3);
+        for (int i = 0; i < 2; ++i) {  // 2×8=16B: toplam 25B < 0x20
+            const uint8_t mov_add[] = {0xB8, 0x05, 0x00, 0x00, 0x00, 0x83,
+                                       0xC0, 0x03};
+            yaz(mov_add, 8);  // mov eax,5; add eax,3
+        }
+        {
+            // call f2 (@0x1020): E8 rel32
+            int32_t rel = int32_t(0x1020 - 0x1018);  // VA 0x1013+5
+            uint8_t c[5] = {0xE8, 0, 0, 0, 0};
+            memcpy(c + 1, &rel, 4);
+            yaz(c, 5);
+        }
+        yaz((const uint8_t*)"\xC3", 1);  // ret
+        while (o < 0x20) t[o++] = 0xCC;
+        // f2 @0x1020: prolog + 6 junk-çifti (push/pop ×3) + mov esi,esi ×3
+        // + nop ×3 + 6 gerçek + ret  →  junk oranı > %10
+        yaz(prolog, 3);
+        for (int i = 0; i < 3; ++i) yaz((const uint8_t*)"\x53\x5B", 2);  // push/pop ebx
+        for (int i = 0; i < 3; ++i) yaz((const uint8_t*)"\x89\xF6", 2);  // mov esi,esi
+        for (int i = 0; i < 3; ++i) yaz((const uint8_t*)"\x90", 1);       // nop
+        for (int i = 0; i < 3; ++i) {
+            const uint8_t mov_add[] = {0xB8, 0x07, 0x00, 0x00, 0x00, 0x83,
+                                       0xC0, 0x02};
+            yaz(mov_add, 8);
+        }
+        yaz((const uint8_t*)"\xC3", 1);
+        while (o < 0x50) t[o++] = 0xCC;
+        // f3 @0x1050: prolog + mov + VM-bölgesine e8 (0x3000 ∈ .retard0) + ret
+        yaz(prolog, 3);
+        yaz((const uint8_t*)"\xB8\x01\x00\x00\x00", 5);  // mov eax,1
+        {
+            uint32_t va = 0x1000 + uint32_t(o);
+            int32_t rel = int32_t(0x3000 - (va + 5));  // .retard0 içi
+            uint8_t c[5] = {0xE8, 0, 0, 0, 0};
+            memcpy(c + 1, &rel, 4);
+            yaz(c, 5);
+        }
+        yaz((const uint8_t*)"\xC3", 1);
+        PE32 pe(pe_b);
+        std::map<uint32_t, Bytes> akislar;  // boş → raw .text yolu
+        auto r = fonksiyon_analizi(pe, kb, akislar, nullptr, 64);
+        KONTROL(r.fonksiyon_sayisi >= 3,
+                "fonksiyon analizi: 3+ fonksiyon bulundu (e8 hedefi + prolog)");
+        const FonksiyonAnalizi *f_native = nullptr, *f_mut = nullptr,
+                               *f_virt = nullptr;
+        for (const auto& f : r.fonksiyonlar) {
+            if (f.bas_va == 0x1000) f_native = &f;
+            if (f.bas_va == 0x1020) f_mut = &f;
+            if (f.bas_va == 0x1050) f_virt = &f;
+        }
+        KONTROL(f_native && f_native->sinif == "native",
+                "sınıflandırma: f1 native (junk yok, VM çağrısı yok)");
+        KONTROL(f_mut && f_mut->sinif == "mutation-aday" &&
+                    f_mut->junk_talimat >= 9,
+                "sınıflandırma: f2 mutation-aday (junk çiftleri ölçüldü)");
+        KONTROL(f_virt && f_virt->sinif == "virtualization" &&
+                    f_virt->vm_giris_sayisi >= 1,
+                "sınıflandırma: f3 virtualization (VM bölgesine e8)");
+        // junk ölçüm birim testi
+        {
+            std::vector<disasm::Talimat> tal = disasm::coz(
+                std::vector<uint8_t>{0x53, 0x5B, 0x89, 0xF6, 0x90, 0x90},
+                0x1000);
+            JunkRapor j = junk_olc(tal);
+            KONTROL(j.push_pop_cifti == 1 && j.mov_kendisi == 1 && j.nop == 2,
+                    "junk ölçüm: push/pop çifti + mov r,r + nop sayıldı");
+        }
+    }
+    // b) MOB gerçek fixture: ölçüm sabiti (regresyon pini)
+    {
+        std::string yol = kok + "/tests/fixtures/metin2-mobware-v3.dll";
+        namespace fs = std::filesystem;
+        if (fs::exists(yol)) {
+            auto v = dosya_oku(yol);
+            PE32 pe(*v);
+            LzmaDetay detay;
+            auto akislar = lzma_asamasi(pe, kb, detay);
+            auto [girisler, ozet] = referanssiz_envanter(pe, akislar);
+            auto r = fonksiyon_analizi(pe, kb, akislar, &girisler, 4096);
+            KONTROL(r.fonksiyon_sayisi == 3472,
+                    "MOB fonksiyon envanteri: 3472 (e8 hedefi + prolog)");
+            KONTROL(r.sinif_dagilimi.count("virtualization") &&
+                        r.sinif_dagilimi.at("virtualization") == 236,
+                    "MOB sınıflandırma: 236 virtualization fonksiyonu "
+                    "(VM-bölge çağrılı)");
+            KONTROL(r.sinif_dagilimi.count("native") &&
+                        r.sinif_dagilimi.at("native") == 3234,
+                    "MOB sınıflandırma: 3234 native");
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     std::string kok = argc > 1 ? argv[1] : ".";
     printf("vmp-suite test paketi (kök: %s)\n", kok.c_str());
@@ -1402,6 +1514,7 @@ int main(int argc, char** argv) {
         test_faz1(kok, kb);
         test_emulatu();
         test_faz2(kok, kb);
+        test_faz3(kok, kb);
         entegrasyon(kok, kb);
     } catch (const KBHata& e) {
         KONTROL(false, e.what());

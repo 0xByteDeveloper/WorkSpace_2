@@ -1,74 +1,63 @@
 # STATE — Kaldığın Yerden Eksiksiz Devam Noktası
 
-**Son güncelleme:** 19.12.2026 SSS-Tier oturumu (2. push dalgası) · **Repo:** WorkSpace_2 (tek kanonik C++ ağacı)
-**Durum:** SSS-Tier Faz 0+1 + G1 + G5/G6/G7 + G3/G4 + **G2 araştırması** TAMAM (96/96 test) · G2 pozitif yol hazır (MP-açık fixture bekliyor) · G8 profil hazır · Faz-4 livestep shim + Faz-7 hedefleri açık
+**Son güncelleme:** 19.12.2026 · GOD SSS-TIER oturumu (Rapor 1 Faz 0-4 + Rapor 2 §6.2) · **Repo:** WorkSpace_2 (tek kanonik C++ ağacı)
+**Durum:** rakip-AI denetimindeki 5 somut hata + 2 gizli bug düzeltildi · Zydis + PE32+ + LayerEngine + emulatu + referanssız devirt + FunctionAnalyzer + livestep shim TAMAM (187/187 test) · Faz 5-10 açık
 
 ---
 
-## 1. Bu oturumda bitenler (SSS-Tier — hepsi push'lu)
+## 1. Bu oturumda bitenler (hepsi push'lu — sırayla)
 
 | Commit | İş | Kanıt |
 |---|---|---|
-| 3649e2a | **Faz 0 baseline**: HEAD 1d52ca6 bağımsız denetim — build yeşil, 59/59 test, fixture sha256'ları · **Faz 1 kaynak profili**: universalObfusPublicSrc ZIP (d93ef6fa…) doğrulandı, 24 kilit dosya hash'lendi (evidence/source_manifest.json), 19 satırlık SOURCE_TO_CODE_MATRIX (11 karşılanan + 8 boşluk G1-G8), knowledge/kaynak_harita.yaml (KB'ya yüklü, tüm satır aralıkları sed-doğrulanmış) | reports/baseline + reports/matrix |
-| d681e52 | **G1 loader-meta**: runtime/loader.h:6-113 şeması (PACKER/SECTION/IAT/DLL+IMPORT/FIXUP/RELOCATION/CRC_INFO) + CRCValueCryptor birebir portu (crypto.h:373-395, ROL7) + crc_tablo_coz (referans-görüntü Hash doğrulaması) + crc_seed_turet. ÖLÇÜM: PACKER MOB@0x22f86c(5) · SING@0x8b8514(5) · IMGUIM@0x26bb5c(8) | 73/73 test |
-| c397b55 | **G5+G6+G7 koruma**: 5+1 mesaj sınıflandırıcı (ANSI+UTF-16LE, miniyaml \n normalizasyonu, kampanya runtime-kanıtları bağlı) · 14 SDK işaretleyicisi (tanımlayıcı-sınırlı tarama, ct/lock_to_key) · CompilationType modeli (Ultra=Mutate+CompileToVM) · **menü görünümü** (File/Detection/Additional/Messages/Functions/VM — 18 satır, SSS §6.2) | 87/87 test |
-| 1a4b5b3 | **G2 araştırması**: image-CRC tablo semantiği tamam (varlık koşulu=cpMemoryProtection · karıştırılmış kayıtlar · parça [3841,4096] · crc_cryptor=tek-XOR · sürüm evrim ayrımı) + GF(2) seed geri-kazanımlı keşif algoritması + **doğrulanmış negatif** (3 fixture'ta tablo YOK — MP kapalı; disk-CRC+Δk zaten çözülü) | reports/arastirma/G2_crc_kesif |
-| 88b9dd9 | **G3+G4 anti_analiz**: KATMANLI analiz — paketli dosyada LZMA çöz → decoded katmanda kanıt sayımı. CPUID/VMXh/vendor-dizge/DR/RDTSC/INT2D aileleri, güven modeli (özgün=medium, vm-akışı=low-gürültü, 0 sayım=bulgu yok). ÖLÇÜM: MOB decoded .text 3 CPUID+2 DR+1 INT2D · VM-akışı 161 CPUID (low) · kampanya sabit siteleri VM-akış bölgesinde (0x3d164a/0x71a33d) | 96/96 test |
+| e1f6ed5 | **FAZ 0**: rakip-AI denetimi doğrulandı + düzeltildi: CMake tests/ koruması; koruma.cpp sıfır-sahte-çıktı menüsü (Debugger/VM '(profil)' sahte pozitifi kaldırıldı — kanıt zincirli; RUNTIME_KANIT artık ÖRNEK-kapsamlı: sha256 ∈ KB kampanya ikilileri); anti_analiz 0F20=CRx opcode hatası (DR=0F21/0F23, CRx ayrı yan-kanıt ailesi); string_sifre DataBolge parametresi (Singularity sabiti başka dosyada yanlış ofset okuyordu) + tablolari_bul OOB/underflow (gizli SEGV — kapı kalkınca ortaya çıktı); boru.cpp 'packed' kapısı kaldırıldı (Pack=No hedefleri paketsiz analiz modunda girer) | 127/127 |
+| 3d8b185 | **FAZ 1**: Zydis 4.1 entegrasyonu (src/core/disasm — x86+x64, DR/CR operand-sınıfından, dallanma/hedef, entropi; zydis'siz dürüst geri dönüş); PE32+ (0x20B) kabul + DataDirectory 16-giriş MERKEZİ parse + bolum_icerigi; anti_analiz TALİMAT-DOĞRULAMALI tarama — MOB'da özgün .text'teki eski '1 DR + 2 CRx' TAMAMI operand gürültüsü çıktı (0 talimat), VM-akışında 27 CPUID + 54 DR + 74 CRx + 47 INT2D FP elendi; LayerEngine (katman DAG: PE→bölümler→LZMA akış düğümleri sha+entropi+hipotez, LOADER_METADATA, STRING_POOL, JSON); vmp_tool analyze komutu | 149/149 |
+| 732902a | **FAZ 2**: emulatu SADIK portu (x86-32 alt-küme: seyrek sayfa + yazma günlüğü/geri sarma, tam bayrak semantiği, LEKE/taint, BELİRSİZLİK, DalBelirsiz ÇATAL, coklu_yol_izle geri-sarmalı DFS, stub_izle uzlaşım, bellek_gorseli — Ö56 decoy +Y34-35 VIP=RETADDR + H4 çatal + Ö59 uzlaşım testleri); referanssiz modülü (envanter+anatomi+dinamik isim+emulator aşaması) — IMGUIM PARİTE: 437 aday + 18 DLL (Python V474/Ö57 ile BİREBİR); integrity'ye gf2_rotl7_coz + image_crc_tara/kesif — **probe'taki GF(2) çözücüsünde GİZLİ BUG bulundu ve düzeltildi** (0/1000 → 1000/1000 vektör; G2 hep negatif ürettiği için yakalanmamış); vmp_tool referanssiz-devirt | 170/170 |
+| a738867 | **FAZ 3**: FunctionAnalyzer (başlangıç keşfi: e8 hedef + 55 8B EC prolog + EP; temel blok/CFG; özellik: VM çağrıları, junk oranı; sınıflandırma native/mutation-aday/virtualization/ultra-aday dürüst etiketlerle; junk_olc: push-pop çifti, mov r,r, xchg r,r, lea r,[r], nop). MOB ölçüm: 3472 fonksiyon · 236 virtualization · 3234 native (regresyon sabitlendi); vmp_tool fonksiyon | 178/178 |
+| f520849 | **FAZ 4**: livestep GDT bootstrap (Unicorn FS_BASE DEPRECATED — gerçek GDT+GDTR+FS seçici; KRİTİK: GDTR kurulunca CS/DS/SS seçicileri null kalırsa push SS:ESP UC_ERR_WRITE_UNMAPPED — izole testle kanıtlandı); TEB@0x7ffdf000/PEB@0x7ffdb000; sahte ntdll/kernel32 (MZ + minimal export dizini) + 32 API shim (arena, ProcessCookie=V525, NtRaiseHardError gözcülü...); ARALIKLI hook'lar (shim bölgesi + PEB okuma); EBX uc_reg_read artık talimat başına DEĞİL (performans); MOB EP duman: 101831 talimat doğal son | 185/185 |
+| 8129b4a | **Rapor-2 §6.2**: Y17 3-dilim kademesi AKTİF (ölü kodtu) — 4-dilim başarısızsa ≥17B + key[1] brute + zincir filtresi; dürüst not: b1 yalnız i=24..31'de gözlemlenir (test belgeli) | 187/187 |
 
-**Kritik çapraz-kanıtlar bu oturumda:**
-- crypto.cc CalcCRC ↔ vmp_crc32 (R4/R5) — kaynak, kampanya buluşunu bağımsız doğruladı
-- CRCValueCryptor (crypto.h) = ROL7 geri-besleme — KozCRC'in (disk-CRC, CrcLayout) kardeşi ama FARKLI katman: image/loader/memory CRC tabloları bu cryptor'ı kullanır
-- MOB import dizini GEÇERLİ (RVA 0xbba0d0, 320 bayt) — yan-kanıt üretimi doğru çalışıyor (RVA=0'da üretilir)
+**Kritik dersler (bu oturum):** (1) rakibin sayısal bulguları doğrulandı AMA testler eski bug'ları kalıcılaştırmıştı — MOB '2 DR' gerçekte 1 DR + 1 CRx'di, özgün .text'te DR hiç yoktu; (2) GF(2) çözücü hiç doğrulanmamıştı (G2 hep negatif) — sentetik pozitif test bug'ı yakaladı; (3) Unicorn GDTR → segment seçicileri açık kurulmalı.
 
-## 2. Sonraki oturumun İLK İŞLERİ (öncelik sırasıyla)
+## 2. Sonraki oturumun İLK İŞLERİ (öncelik sırasıyla — Rapor 1 Faz 5 + Rapor 2)
 
-1. **Faz-4 livestep shim** (önceki oturumun 1. maddesi — aynen geçerli):
-   `src/emulator/livestep.cpp`'de 0x400000 bölgesine minihost-ret sayfaları
-   (V493 el-sıkışma 0x042bb869) + import sahte dönüşleri (legacy/python/vmp394/emulatu.py
-   şablonu). Hedef: MOB Δk=0x8a231d78 REGPATCH koşusu, 200M bütçe, EBX
-   0xf3faa6e0→0x79d9bb98, "File corrupted" HİÇ (V493 k4'ün C++ tekrarı).
-3. **KozCRC tam tablo çözümü** (önceki 2. madde): 0x4236ed tablosunun kayıt-alan
-   yerleşimi + ROL7 zincir yazım yönü. Elinde: V524/V525 çifti + δ-rotasyon + vmp_crc32.
-4. **OKV 262→266** (önceki 3. madde) · **Tohum 824→825** (4.) · **İDATA 186/168 eşiği** (5.)
-5. **G8 3.8+ profil**: knowledge alanı hazır; gerçek 3.8+ fixture gelene kadar unverified.
-6. **G2 pozitif yol** (MP-açık fixture gelince): tools/probe_crc_kesif.cpp hazır —
-   tablo-hash çapası (mutasyonlu kod operand'ı) + kendi-CRC pencere kısıtı eklenerek
-   daraltılır (bkz. reports/arastirma/G2_crc_kesif §4).
+1. **Rapor-2 §6.3 — OKV referanssız e8→IAT kapatma**: referanssız_devirt'in girisler + emulator VIP bulgularını (src/vm/referanssiz.cpp hazır) okv/idata zincirine bağla; `kocan_geri_yaz`'ın `--referans` zorunluluğunu kaldır (e8 site → çözülen API → .idata slotu → ff15/ff25 geri-yazımı). IMGUIM hedefi: 411 doğrulanmış giriş.
+2. **Rapor-2 §6.4 — string otomatik CYCLE/S-kutusu**: periyot P∈{4,8,16,32} null-faz optimizasyonu (v481_1_string_tam_cozum.py modeli), dinamik hasat (string çözücü rutini livestep'te koştur → S %100). CYCLE şu an hardcoded SING ölçümü.
+3. **Rapor-2 §6.1 — BijectiveChain** (ValueCryptor tersleyici: XOR/ADD/SUB/ROL/ROR/NOT/NEG/INC/DEC/BSWAP/IMUL_ODD modüler ters) + tools/probe_crc_kesif tam gücü (tablo-hash çapası).
+4. **Faz 5 — VM envanter/handler semantiği**: tohum siteleri (MOB 2970) + emulatu VIP izleri → handler blokları → VirtualIR sınıflandırma (V_PUSH/V_NAND/V_JMP...). Y73 referansı.
+5. **Rapor-2 §6.2 kademe-3 — Y17 2-dilim**: 16-bit aday + Win32/DirectX DLL-API sözlüğü (kısa DLL adları için).
+6. **Rapor-2 Faz 9 — PE rebuild + VerificationEngine**: FULLUNPACK yapısal doğrulama + Unicorn'a yükle + OEP koşusu (livestep shim hazır — kalan: PE-loader emülasyon bağlantısı).
+7. **Faz-4 devam**: MOB EP koşusu 101K'da 'doğal son' — V493 Δk REGPATCH (200M bütçe, EBX 0xf3faa6e0→0x79d9bb98, "File corrupted" HİÇ) hedefi için VM-section giriş noktası seçimi + uzun koşu.
 
 ## 3. Bilinen sapmalar (dürüst tablo — güncel)
 
-| Konu | C++ | Python/Referans | Not |
+| Konu | C++ | Referans | Not |
 |---|---|---|---|
-| OKV import girdisi | 262 | 266 | K-kuyruk uzatma farkı |
+| MOB özgün .text DR | **0** (talimat-doğrulanmış) | eski bayt-taraması 2 | eski sayım operand gürültüsüydü — testler düzeltildi |
+| OKV import girdisi | 262 | 266 | K-kuyruk uzatma (Rapor-2 §6.3 ile birlikte ele alınmalı) |
 | Tohum site (IMGUIM) | 824 | 825 | kenar durumu |
-| Tohum site (MOB) | 2970 | 2970 | BİREBİR ✓ |
 | İDATA yuva/isim | 186/164 | 168/168 | kümeleme eşiği |
-| loader-meta SECTION/IAT/FIXUP/RELOC tabloları | bulunamadı (şema-tarama) | — | cpMemoryProtection kapalıysa SECTION_INFO yazılmaz (G2 bulgusuyla tutarlı); IAT/import şemaları VM-derlenmiş blob içinde olabilir |
-| image-CRC tablosu + seed | YOK (doğrulanmış negatif) | — | G2: 3 fixture'ta MP kapalı — rapor §3 |
-| SING 657KB şifreli blok | açık | açık | Faz-7 |
-| VMware backdoor (.vmx) | reçete hazır | kullanıcı işlemi | repoya işlenemez |
+| image-CRC tablosu | dürüst negatif (3 fixture) | — | MP-açık fixture bekleniyor; keşif motoru + GF(2) artık KÜTÜPHANEDE ve testli |
+| SING 657KB şifreli blok | açık | açık | Rapor-2 §6.5 (KDF/xref çözümü) |
+| derin-imm benzersizlik IMGUIM | 12/193 (C++ ölçüm) | 175/182 (V474 python) | FARK AÇIK — x86mini uzunluk paritesi ya da farklı örneklem; sonraki oturumda kök-neden |
 
 ## 4. Ortam notları (bu sandbox'ta)
 
-- Derleme: `export PATH="$HOME/.local/bin:$PATH"; cmake -B build -DCMAKE_BUILD_TYPE=Release -DUNICORN_HINT=/home/z/my-project/work/deps/unicorn-install && cmake --build build -j2`
-- Test: `cd build && LD_LIBRARY_PATH=/home/z/my-project/work/deps/unicorn-install/lib ./vmp_tests ..` (96 test)
-- Kaynak arşivi: /home/z/my-project/work/obfus_src/universalObfusPublicSrc (d93ef6fa…)
-- Ölçüm probları: /home/z/my-project/scripts/probe_*.cpp (derleme: g++ -std=c++20 -Iinclude -I. … build/libvmp_core.a)
-- Kimlik bilgisi: GitHub PAT `.gh-creds` (credential.helper=store, küresel ayarlı) — SOHBETE YAZMA
-- Ders (bu oturum): `git add -A` ÖNCE `pwd` doğrula — dış repo kazara commit edildi, reset'le geri alındı; dış .gitignore'a work/ eklendi
+- Derleme: `cmake -B build -DCMAKE_BUILD_TYPE=Release -DUNICORN_HINT=/home/z/my-project/work/deps/unicorn-install -DZYDIS_HINT=/home/z/my-project/work/deps/zydis-install && cmake --build build -j$(nproc)`
+- ZYDIS: work/deps/zydis-install (libZydis.a + libZycore.a + include/Zydis + Zycore — v4.1.0; sistem paketi libzydis-dev var ama kurulum izni yok; ayrica zydis'siz geri dönüş derlemesi de doğrulandı)
+- Test: `cd build && LD_LIBRARY_PATH=/home/z/my-project/work/deps/unicorn-install/lib ./vmp_tests ..` (**187 test**)
+- Kimlik bilgisi: GitHub PAT `.gh-creds` — SOHBETE YAZMA
+- Probe dosyaları: /home/z/my-project/scripts/probe_*.cpp (derleme: g++ -std=c++20 -Iinclude -I. ... build/libvmp_core.a)
 
 ## 5. Push disiplini
 
-Her mantıklı adım sonrası commit + push. Commit mesajı: ne + kanıt (test sayısı).
-Uzun koşulardan ÖNCE push et. Kullanıcı talimatı: DURMAK YOK — oturum bitmeden
-STATE.md'yi güncelle ve push'la.
+Her mantıklı adım sonrası commit + push (bu oturum: e1f6ed5 → 3d8b185 → 732902a → a738867 → f520849 → 8129b4a). Uzun koşulardan ÖNCE push. DURMAK YOK.
 
-## 6. Yeni CLI yüzeyi (bu oturumda)
+## 6. CLI yüzeyi (güncel)
 
 ```
-vmp_tool loader-meta <dosya>    # G1: şema tabloları (kaynak profili)
-vmp_tool koruma <dosya>         # G5-G7: mesaj/SDK/ct + menü görünümü
-vmp_tool anti-analiz <dosya>    # G3-G4: katmanlı anti-VM/anti-debug (decoded LZMA)
+vmp_tool unpack <dosya> [--stage ...] [--referans ...] [--oep-duzurt]
+vmp_tool analyze <dosya> [--cikti-dizin out]     # Faz-1: katman grafiği + koruma + anti-analiz (JSON)
+vmp_tool referanssiz-devirt <dosya> [--ornek 40] # Faz-2: envanter+anatomi+isim+emülatör
+vmp_tool fonksiyon <dosya>                       # Faz-3: fonksiyon envanteri + CFG + sınıflandırma
+vmp_tool loader-meta | koruma | anti-analiz | kozcrc | delta-k | matris | info | livestep-durum | selftest
 ```
-
-Mevcut: unpack · matris · kozcrc · delta-k · info · livestep-durum · selftest

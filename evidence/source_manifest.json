@@ -1,0 +1,126 @@
+{
+  "arşiv": {
+    "ad": "universalObfusPublicSrc_kaynak_kod.zip",
+    "sha256": "d93ef6faba1d5096c1b9409ef037234b4b99ee29bd4bee003faf4abb33b7a2a4",
+    "zip_üye": 571,
+    "normal_dosya": 525,
+    "third_party_dosya": 224,
+    "birinci_taraf_dosya": 301
+  },
+  "kimlik": {
+    "kaynak_tanimi": "VMProtect 3.5.1 tabanlı koruma üreticisi (protector) kaynak ağacı — unpacker DEĞİL",
+    "ürün_sürümü_core_version_h": "1.0.0.0",
+    "oku_beni_sürüm_iddiası": "VMProtect 3.5.1 temizlenmiş kaynak",
+    "yama": "arşiv içi _YAMALAR/yamalar.diff ile değiştirilmiş — upstream-özdeş kabul EDİLMEZ",
+    "lisans_dosyası": "ayrı LICENSE/COPYING/NOTICE tespit edilemedi — kopyalamadan önce doğrulanmalı"
+  },
+  "eksikler_bilinçli_temizleme": {
+    "dll_inc": "core/*.dll.inc dosyaları yok (KAYNAK_OKUBENI: ~73MB, derleme için zorunlu — kullanıcı tarafından boyut için temizlendi)",
+    "build_betikleri": "build.sh / build.bat yok",
+    "test_klasorleri": "bir bölümü temizlendi (KAYNAK_OKUBENI beyanı)"
+  },
+  "kilit_dosya_hashleri": {
+    "KAYNAK_OKUBENI.txt": {
+      "sha256": "828932abc0c149df0f38967754020abc948357a576c8dfd9061e35d4c019ba05",
+      "size": 2198
+    },
+    "core/version.h": {
+      "sha256": "4caa13b69edb4bd27277e1be6444b9b5d3cc2c237e198aa0d61359638caf9b34",
+      "size": 147
+    },
+    "core/core.h": {
+      "sha256": "057457cc7503c1a1982d78601cd38caf11cd798fd5b5a46df293ffb5f0535b61",
+      "size": 21608
+    },
+    "core/files.h": {
+      "sha256": "3f706eef4914c0b84650b23543df6898da3fedfb9d4cb734b3b19babebefcc72",
+      "size": 58052
+    },
+    "core/files.cc": {
+      "sha256": "86d9f237a7befcf299b3f4605a694736e75a61716504054af261b4708ce8d2b8",
+      "size": 101051
+    },
+    "core/intel.cc": {
+      "sha256": "4cf6a2e5088f4128d0703aca7519892c6cc48dbeaf4a6a2322dc00a8e74d8eb6",
+      "size": 1083835
+    },
+    "core/intel.h": {
+      "sha256": "4a167580bf5d543073e64615d357d45faf04ab8b8ca7b6befee3804f912b200d",
+      "size": 59713
+    },
+    "core/il.h": {
+      "sha256": "0b33cba0828010ef85263f5ed99aeae358d16a6c3c472b3dd9183d24fc361362",
+      "size": 43635
+    },
+    "core/processors.h": {
+      "sha256": "91397aa95fce5986830f85ac0ecef006b3dea17c519db9ce0fec11933bfee505",
+      "size": 38986
+    },
+    "core/pefile.cc": {
+      "sha256": "f85302862119be494cfdb4f5f925234767f2d9ea7cef3464e3f533c706c4298f",
+      "size": 193051
+    },
+    "runtime/common.h": {
+      "sha256": "56995a22c0b36b02995265c2470b6478b752680146a9ba4e613a951783f24f66",
+      "size": 10867
+    },
+    "runtime/core.cc": {
+      "sha256": "651273c144edd1f377ff6dfae7788c7bd27d9ddd622d37005eb6aa97cc6413e6",
+      "size": 40139
+    },
+    "runtime/loader.h": {
+      "sha256": "fe8c0e98e0d659f5b9d1feedffc553f27429c5c599a5c8a403047330bef1b023",
+      "size": 18627
+    },
+    "runtime/loader.cc": {
+      "sha256": "9191f4c2c8d445274b2cfb08d9c9e63acc335a95acd831bf45026bba502a2436",
+      "size": 104681
+    },
+    "runtime/crypto.cc": {
+      "sha256": "1034da590bbd08c8b8139d5e9265f1ae28a4d0eb5e7a7b54882cb39e3e601498",
+      "size": 26452
+    },
+    "runtime/crypto.h": {
+      "sha256": "36532afcf8946ca88b72b16b83a5e1fd3cdd106d0fcbacaabd1aa4415d7cbbc1",
+      "size": 11825
+    },
+    "runtime/string_manager.cc": {
+      "sha256": "ea4ec11e0317a6508c2d14c4032e368259c98b1955072987171c7306718e3c4d",
+      "size": 4571
+    },
+    "runtime/string_manager.h": {
+      "sha256": "59bcadefde82a065407b294950e454c71c4c85090282398a59e6c34a852150d4",
+      "size": 1436
+    },
+    "runtime/hook_manager.cc": {
+      "sha256": "bf55af69c0593c655a3713b2cbe662c69629952e50fec816097036cab8ccce31",
+      "size": 18671
+    },
+    "sdk/sdk.h": {
+      "sha256": "e17146143833f6cfc67b063334d250c125556d8e2f8c8187eb0456a07534e9c3",
+      "size": 3320
+    },
+    "sdk/sdk.cc": {
+      "sha256": "2d21e9fbbef82a47a2ea73f6785c1bd8fbb565d553c25c3373d31b2c7ceec8ce",
+      "size": 15825
+    },
+    "VMProtect/function_dialog.cc": {
+      "sha256": "62e80223dccc42e8b799f7ccf639c53dc3d695a2e36c3dcf257ef3854b9d2b44",
+      "size": 9650
+    },
+    "_YAMALAR/YAMA_NOTLARI.md": {
+      "sha256": "8f5198aa1444d75a2f4c62f96a1fa69c0c73abeaa1513c68114fef80453b25d0",
+      "size": 3109
+    },
+    "_YAMALAR/yamalar.diff": {
+      "sha256": "c292304711ee4050436583f14be77324130019749c19c7fcd20eed30a303b489",
+      "size": 11243
+    }
+  },
+  "eksik_kilit_dosyalar": [],
+  "üretim": {
+    "tarih": "2026-12-19",
+    "amaç": "WorkSpace_2 SSS-Tier Faz-1: kaynak profili kanıt tabanı",
+    "not": "satır aralıkları knowledge/kaynak_harita.yaml'da; her aralık sed ile doğrulandı"
+  }
+}

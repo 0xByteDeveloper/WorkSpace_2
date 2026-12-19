@@ -1,0 +1,155 @@
+# kaynak_harita.yaml — universalObfusPublicSrc (VMProtect 3.5.1 tabanlı) kaynak profili
+# SSS-Tier Faz-1: her satır aralığı sed ile DOĞRULANDI (2026-12-19, ZIP sha256
+# d93ef6faba1d5096c1b9409ef037234b4b99ee29bd4bee003faf4abb33b7a2a4).
+# Kanıt disiplini: kaynakta bulunmak ≠ hedef binary'de bulunmak ≠ runtime'da
+# tetiklenmek. Analizciler bu haritayı 'profil' olarak kullanır; bulgu üretirken
+# hangi kaynak konumuna dayandığını bu anahtarlarla belirtir.
+surum: 1
+arşiv_sha256: "d93ef6faba1d5096c1b9409ef037234b4b99ee29bd4bee003faf4abb33b7a2a4"
+kaynak_kimligi: "VMProtect 3.5.1 tabanlı PROTECTOR kaynağı (unpacker değil) · _YAMALAR ile değiştirilmiş · core/version.h=1.0.0.0"
+
+# ── Koruma türleri (compile tarafı) ─────────────────────────────────────────
+koruma_turleri:
+  tanim_dosyasi: "core/files.h:308-313"
+  degerler:
+    - "ctVirtualization"
+    - "ctMutation"
+    - "ctUltra"
+    - "ctNone=0xFF"
+  derleme_akisi: "core/intel.cc:18436-18453"
+  ultra_semantigi: "ctUltra = Mutate(ctx,true) ardından CompileToVM(ctx) — kaynakta doğrulandı"
+  ui_karsiligi: "VMProtect/function_dialog.cc:85-92 (Virtualization/Mutation/Ultra + LockToSerialNumber)"
+
+# ── Proje seçenek bitleri (protector ayarı — binary'de aranacak izler) ───────
+proje_secenekleri:
+  tanim_dosyasi: "core/core.h:6-31"
+  bitler:
+    - "cpPack=0x100"
+    - "cpImportProtection=0x200"
+    - "cpCheckDebugger=0x400"
+    - "cpCheckVirtualMachine=0x800"
+    - "cpMemoryProtection=0x1000"
+    - "cpResourceProtection=0x10000"
+    - "cpCheckKernelDebugger=0x20000"
+    - "cpStripDebugInfo=0x40000"
+    - "cpStripFixups=0x8000"
+    - "cpLoaderCRC=0x10000000"
+    - "cpEncryptBytecode=0x80000000"
+    - "cpVirtualFiles=0x8000000"
+    - "cpInternalMemoryProtection=0x4000000"
+    - "cpCryptValues=0x8"
+    - "cpEncryptRegs=0x80"
+    - "cpRunnerCRC=0x40"
+
+# ── SDK işaretleyicileri (core/files.cc:634-650 GetSDKInfo tablosu) ──────────
+sdk_isaretleri:
+  tanim_dosyasi: "core/files.cc:634-650"
+  baslatma:
+    - "VMProtectBegin"
+    - "VMProtectBeginVirtualization"
+    - "VMProtectBeginMutation"
+    - "VMProtectBeginUltra"
+    - "VMProtectBeginVirtualizationLockByKey"
+    - "VMProtectBeginUltraLockByKey"
+  bitirme:
+    - "VMProtectEnd"
+  sorgu:
+    - "VMProtectIsProtected"
+    - "VMProtectIsVirtualMachinePresent"
+    - "VMProtectIsDebuggerPresent"
+    - "VMProtectIsValidImageCRC"
+  string:
+    - "VMProtectDecryptStringA"
+    - "VMProtectDecryptStringW"
+    - "VMProtectFreeString"
+  not: "sdk/sdk.cc stub dönüşleri gerçek runtime DEĞİL — gerçek implementasyon runtime/core.cc + string_manager.cc"
+
+# ── Koruma mesajları (runtime/common.h:36-55) ───────────────────────────────
+mesajlar:
+  tanim_dosyasi: "runtime/common.h:36-55"
+  mesaj_debugger:
+    kimlik: "MESSAGE_DEBUGGER_FOUND"
+    metin: "A debugger has been found running in your system.\nPlease, unload it from memory and restart your program."
+  mesaj_vm:
+    kimlik: "MESSAGE_VIRTUAL_MACHINE_FOUND"
+    metin: "Sorry, this application cannot run under a Virtual Machine."
+  mesaj_dosya_bozuk:
+    kimlik: "MESSAGE_FILE_CORRUPTED"
+    metin: "File corrupted! This program has been manipulated and maybe\nit's infected by a Virus or cracked. This file won't work anymore."
+  mesaj_seri_no:
+    kimlik: "MESSAGE_SERIAL_NUMBER_REQUIRED"
+    metin: "This code requires valid serial number to run.\nProgram will be terminated."
+  mesaj_hwid:
+    kimlik: "MESSAGE_HWID_MISMATCHED"
+    metin: "This application cannot be executed on this computer."
+  mesaj_kayit_disi:
+    kimlik: "MESSAGE_UNREGISTERED_VERSION"
+    metin: "This application is protected with unregistered version of VMProtect and cannot be executed on this computer."
+
+# ── Loader veri yapıları (runtime/loader.h:6-113) ────────────────────────────
+loader_yapilari:
+  tanim_dosyasi: "runtime/loader.h:6-113"
+  yapilar:
+    - "CRC_INFO{Address,Size,Hash}=12 bayt"
+    - "FILE_CRC_INFO{FileSize}=4 bayt + CRC_INFO[]"
+    - "SECTION_INFO{Address,Size,Type}=12 bayt"
+    - "PACKER_INFO{Src,Dst}=8 bayt (LZMA akış tablosu)"
+    - "IAT_INFO{Src,Dst,Size}=12 bayt"
+    - "DLL_INFO{Name} + IMPORT_INFO[]{Name,Address,Key}=12 bayt/kayıt"
+    - "FIXUP_INFO{Address,BlockSize} + type_offset[]"
+    - "RELOCATION_INFO{Address,Source,Type}=12 bayt"
+  isleme_sirasi_notu: "loader.cc bölüm-hazırlık → LZMA → TLS → IAT/import → relocation → debugger/VM kontrolleri → CRC doğrulama (sıra hedefte birebir varsayılmaz)"
+
+# ── Runtime kontrol yerleri (analizci profil kaynakları) ────────────────────
+runtime_kaynaklari:
+  image_crc:
+    konum: "runtime/core.cc:168-262"
+    fonksiyon: "ExportedIsValidImageCRC + CRCData (tablo kendi CRC'si + kayıt başına aralık CRC'si)"
+  anti_vm:
+    konum: "runtime/core.cc:264-400 + runtime/loader.cc:2463-2648"
+    fonksiyon: "ExportedIsVirtualMachinePresent (CPUID hypervisor bit · Hyper-V kök-bölüm · vendor yaprakları · DMI/firmware · bilinen vendor kalıpları · Sandboxie modülü)"
+  anti_debug:
+    konum: "runtime/core.cc:402-914 + runtime/loader.cc:1742-1907,2425-2462,2883-2924"
+    fonksiyon: "ExportedIsDebuggerPresent(check_kernel_mode) (Linux /proc/self/status TracerPid · macOS sysctl P_TRACED · Win PEB BeingDebugged · debug port/object · DR kayıtları · kernel debugger · loader breakpoint/page-protection)"
+  loader_crc:
+    konum: "runtime/loader.cc:1910-1940"
+    fonksiyon: "header/loader CRC + CRCValueCryptor (salt'lı geri-beslemeli saklama — kriptografik değil)"
+  bellek_crc:
+    konum: "runtime/loader.cc:2650-2715"
+    fonksiyon: "bellek CRC kayıtları + patch-durumu işaretleme"
+  lzma_akis:
+    konum: "runtime/loader.cc:2286-2310"
+    fonksiyon: "PACKER_INFO tablosu: LzmaDecodeProperties(props) + LzmaDecode(Src→Dst) döngüsü"
+  fixup:
+    konum: "runtime/loader.cc:840-865"
+    fonksiyon: "LoaderProcessFixups (FIXUP_INFO blokları, type_offset>>4 ofset, &0xf tip)"
+  iat_import:
+    konum: "runtime/loader.cc:2329-2355"
+    fonksiyon: "IAT_INFO __movsb kopyalama + DLL_INFO/IMPORT_INFO çözümleme (ordinal | IMAGE_ORDINAL_FLAG32)"
+  relocation:
+    konum: "runtime/loader.cc:2378-2423"
+    fonksiyon: "RELOCATION_INFO (unix: type 0=R_386_IRELATIVE çağrı, 1=R_386_PC32 düzeltme)"
+
+# ── CRC algoritması (crypto) ────────────────────────────────────────────────
+crc_algoritmasi:
+  tanim_dosyasi: "runtime/crypto.cc:1070-1086"
+  fonksiyon: "CalcCRC(key,len): crc=0 başlangıç · crc32_table[(crc^bayt)&0xFF]^(crc>>8) · dönüş ~crc"
+  cxx_karsiligi: "WorkSpace_2 src/unpack/integrity.cpp vmp_crc32 — BİREBİR (reflected, init=0, xorout=~0) · R4/R5 kanıtlı · kaynak bu eşleşmeyi BAĞIMSIZ DOĞRULAR"
+  saklama: "CRCValueCryptor (crypto.h) — Address/Size/Hash alanlarını salt'lı dönüşümle saklar (gizleme, hash değil)"
+
+# ── String koruması ─────────────────────────────────────────────────────────
+string_korumasi:
+  api_konumu: "runtime/string_manager.cc:16-25"
+  yonetim_konumu: "runtime/string_manager.cc:32-105"
+  model: "STRING_DIRECTORY + entry kayıtları · runtime key ile dönüşüm · image-relative referans/ID · VirtualString ömrü"
+
+# ── 3.8+ gözlenen UI profili (kullanıcı tarifı — 3.5.1 kaynağında YOK) ──────
+profil_38_gozeleme:
+  kaynak: "kullanıcı- gözlenen-UI-tarifi"
+  guven: "unverified-until-fixture"
+  vm_surum:
+    - "Default"
+    - "Compact"
+  instances: "Default | 1..10"
+  complexity: "Compact'ta kapalı(None) · Default'ta 1-100 yüzde · 0=None"
+  not: "3.8+ gerçek fixture gelene kadar binary analizinde kullanılmaz — yalnızca profil alanı"

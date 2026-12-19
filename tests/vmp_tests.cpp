@@ -26,6 +26,8 @@
 #include "vmp/unpack/lzma.hpp"
 #include "vmp/unpack/string_sifre.hpp"
 #include "vmp/vm/devirt.hpp"
+#include "vmp/vm/emulatu.hpp"
+#include "vmp/vm/referanssiz.hpp"
 #include "vmp/vm/tohum.hpp"
 #include "vmp/vm/x86mini.hpp"
 
@@ -961,6 +963,105 @@ static void test_faz0_sentinelleri(const std::string& kok, const KB& kb) {
 }
 
 
+// ── 14b) FAZ-2 — emulatu (x86-32 taint/belirsizlik emülatörü) ───────────────
+static void test_emulatu() {
+    printf("[faz2-emulatu]\n");
+    using namespace vmp::emulatu;
+    const uint32_t IB = 0x10000000, VM = 0x20000000;
+    auto kod_yaz = [](Bellek& b, uint32_t va, std::initializer_list<uint8_t> kod) {
+        b.ata(va, kod.begin(), kod.size());
+    };
+    // a) temel ALU: mov eax,5; add eax,3; ret
+    {
+        Bellek b;
+        kod_yaz(b, VM, {0xB8, 0x05, 0x00, 0x00, 0x00,   // mov eax, 5
+                        0x83, 0xC0, 0x03,               // add eax, 3
+                        0xC3});                          // ret
+        Emulator e(b, VM, VM + 9, 0x190000, 0x210000, 100);
+        auto r = e.calis();
+        KONTROL(r.durum == "ret" && e.r[0] == 8,
+                "emulatu: mov+add+ret → eax=8 (temel ALU)");
+        KONTROL(e.fl[ZF] == 0 && e.fl[SF] == 0,
+                "emulatu: 5+3=8 → ZF=0 SF=0 (bayrak semantiği)");
+    }
+    // b) Ö56 decoy-yaması: pushfd; add [esp+4],0x100; popfd; ret
+    // dönüş adresi EŞLENMEMİŞ sayfada (çağıran .text) — ret sonrası ilk
+    // talimat getirme hemen EmulasyonHata üretir → eip yamalı adreste donar
+    {
+        Bellek b;
+        kod_yaz(b, VM, {0x9C,                                  // pushfd
+                        0x81, 0x44, 0x24, 0x04, 0x00, 0x01,
+                        0x00, 0x00,                            // add [esp+4], 0x100
+                        0x9D,                                  // popfd
+                        0xC3});                                // ret
+        const uint32_t CAGIRAN = 0x30000100;  // eşlenmemiş (yalnız değer)
+        Emulator e(b, VM, CAGIRAN, 0x190000, 0x210000, 100);
+        auto r = e.calis();
+        KONTROL(r.durum == "ret" && r.eip == CAGIRAN + 0x100,
+                "emulatu Ö56: decoy-yaması dönüş adresini +0x100 yamalar");
+        KONTROL(e.donus_leke == 0xFFFFFFFF,
+                "emulatu Ö56: dönüş lekesi tam (kimlik kanıtı)");
+    }
+    // c) taint yayılımı: push ebp; mov eax,[esp+4] → VIP=RETADDR kanunu
+    {
+        Bellek b;
+        kod_yaz(b, VM, {0x55,                    // push ebp
+                        0x8B, 0x44, 0x24, 0x04,  // mov eax, [esp+4]
+                        0xC3});                  // ret
+        Emulator e(b, VM, VM + 7, 0x190000, 0x210000, 100);
+        auto r = e.calis();
+        bool eax_lekeli = false;
+        for (const auto& k : r.kimlik_yazmaclar)
+            if (k[0] == "eax") eax_lekeli = true;
+        KONTROL(r.durum == "ret" && e.r[0] == VM + 7 && eax_lekeli,
+                "emulatu Y34-35: mov eax,[esp+4] → VIP=RETADDR lekesi taşınır");
+    }
+    // d) H4 çatal: cmp ecx,5 (belirsiz) + jz → iki yol da geçerli
+    {
+        Bellek b;
+        kod_yaz(b, VM, {0x83, 0xF9, 0x05,  // cmp ecx, 5
+                        0x74, 0x03,        // jz +3 → VM+8
+                        0xCC,              // (düşme yolu) int3 → hata terminali
+                        0x90,              // (alınan yol) nop
+                        0xC3});            // ret
+        auto r = coklu_yol_izle(b, IB, VM - IB, 0x1000, {VM, VM + 16});
+        KONTROL(r.catal >= 1 && r.yol_sayisi >= 2,
+                "emulatu H4: belirsiz jcc ÇATALladı (2+ yol tarandı)");
+        KONTROL(r.toplam_adim > 0 && r.durum.size() > 0,
+                "emulatu H4: terminal seçimi yapıldı");
+    }
+    // e) stub_izle uzlaşımı: tüm koşular aynı terminalde birleşir
+    {
+        Bellek b;
+        kod_yaz(b, VM, {0x83, 0xF9, 0x05,  // cmp ecx, 5 (rastgele çağıran)
+                        0x74, 0x01,        // jz +1 → VM+6
+                        0x90,              // nop (düşme)
+                        0xC3});            // ret (her iki yol da burada)
+        auto r = stub_izle(b, IB, VM - IB, 0x1000, {VM, VM + 8}, 4, 200, 7);
+        KONTROL(r.uzlasim >= 0.99 && r.durum == "ret",
+                "emulatu Ö59: çağıran-bağımsız uzlaşım 1.0 (gerçek yol)");
+    }
+    // f) bellek_gorseli: decode akışı VA uzayına eşlenir
+    {
+        Bytes pe_b = sentetik_pe_uret(0x400, 0x2000, {});
+        PE32 pe(pe_b);
+        std::map<uint32_t, Bytes> akislar;
+        Bytes icerik = {0xB8, 0x2A, 0x00, 0x00, 0x00, 0xC3};
+        akislar[0x1000] = icerik;  // .text akışı
+        auto [b, ib] = bellek_gorseli(pe, akislar);
+        KONTROL(ib == 0x10000000, "emulatu: ImageBase okundu");
+        KONTROL(b.oku32(ib + 0x1000) == 0x00002AB8u,
+                "emulatu: decode akışı VA'ya eşlendi");
+        // yumuşak bellek: haritalanmamış okuma sıfır sayfa açar
+        Bellek b2;
+        b2.yumusak = true;
+        (void)b2.oku32(0x50000000);
+        KONTROL(b2.yumusak_sayfa_mi(0x50000000),
+                "emulatu: yumuşak sayfa izlendi (Ö59)");
+    }
+}
+
+
 // ── 14) FAZ-1 — disasm (Zydis) + PE32+ + LayerEngine ────────────────────────
 static void test_faz1(const std::string& kok, const KB& kb) {
     printf("[faz1-disasm/pe32+/layer-engine]\n");
@@ -1167,6 +1268,107 @@ static void test_faz1(const std::string& kok, const KB& kb) {
 }
 
 
+// ── 15) FAZ-2 — GF(2) çözücü + image-CRC keşfi + referanssız devirt ────────
+static void test_faz2(const std::string& kok, const KB& kb) {
+    printf("[faz2-gf2/crc-kesif/referanssiz]\n");
+    // a) GF(2) çözücü: rotl(x,7)^x = b
+    {
+        uint32_t x = 0xDEADBEEF;
+        uint32_t b = rol32(x, 7) ^ x;
+        uint32_t cozum[2];
+        KONTROL(gf2_rotl7_coz(b, cozum),
+                "gf2: rotl7(x)^x=b denklemi çözüldü");
+        bool dogru = false;
+        for (int c = 0; c < 2; ++c)
+            if (rol32(cozum[c], 7) ^ cozum[c] == b) dogru = true;
+        // dikkat: operator precedence — parantezle
+        dogru = false;
+        for (int c = 0; c < 2; ++c)
+            if ((rol32(cozum[c], 7) ^ cozum[c]) == b) dogru = true;
+        KONTROL(dogru, "gf2: çözüm geri doğrulandı");
+        // kernel: iki çözüm XOR 0xFFFFFFFF
+        KONTROL((cozum[0] ^ cozum[1]) == 0xFFFFFFFF,
+                "gf2: kernel {0, 0xFFFFFFFF}");
+    }
+    // b) image_crc_tara sentetik POZİTİF: 3.5.1 evrimiyle şifrelenmiş
+    //    CRC kaydı sanal görüntüde bulunur
+    {
+        // sanal görüntü: 0x100000 bayt, adres 0x2000'den itibaren dolu
+        std::vector<uint8_t> img(0x100000, 0);
+        std::vector<uint8_t> img_var(0x100000, 0);
+        for (size_t i = 0x2000; i < 0x3000; ++i) {
+            img[i] = uint8_t(i * 31 + 7);
+            img_var[i] = 1;
+        }
+        uint32_t a0 = 0x2000, boy = 252;  // 12'nin katı (boyut hipotezi)
+        uint32_t crc = crc32_hesapla(img.data() + a0, boy);
+        // 3.5.1 CRCValueCryptor: k'=rotl(k,7)^res · kayıt {Address,Size,Hash}
+        uint32_t seed = 0x12345678;
+        CrcDegerSifreleyici cr(seed);
+        uint32_t s0 = cr.sifrele(a0);
+        uint32_t s1 = cr.sifrele(boy);
+        uint32_t s2 = cr.sifrele(crc);
+        uint8_t akis[48] = {0};  // tarama tamponu ≥ 36 bayt (probe eşiği)
+        memcpy(akis + 4, &s0, 4);
+        memcpy(akis + 8, &s1, 4);
+        memcpy(akis + 12, &s2, 4);
+        std::vector<KesifTarama> taramalar = {{akis, sizeof(akis), 0x1000,
+                                               false}};
+        auto buluntular =
+            image_crc_tara(taramalar, img.data(), img.size(), img_var.data());
+        bool buldu = false;
+        for (const auto& b : buluntular)
+            if (b.adres == a0 && b.boyut == boy && b.evrim == "351" &&
+                b.varyant == 1)
+                buldu = true;
+        KONTROL(buldu,
+                "image-crc keşif: 3.5.1 şifreli kayıt sentetik görüntüde "
+                "bulundu + CRC doğrulandı");
+    }
+    // c) MOB: dürüst NEGATİF (G2 — MP kapalı, tablo yok)
+    {
+        std::string yol = kok + "/tests/fixtures/metin2-mobware-v3.dll";
+        namespace fs = std::filesystem;
+        if (fs::exists(yol)) {
+            auto v = dosya_oku(yol);
+            PE32 pe(*v);
+            auto buluntular = image_crc_kesif(pe, kb, *v);
+            KONTROL(buluntular.empty(),
+                    "image-crc keşif MOB: dürüst negatif (MP kapalı — G2 "
+                    "bulgusuyla uyumlu, uydurma bulgu yok)");
+        }
+    }
+    // d) referanssız envanter IMGUIM: Python V474 ölçüm sabiti (437 aday)
+    {
+        std::string yol = kok + "/tests/fixtures/ImguimDemo.vmp.exe";
+        namespace fs = std::filesystem;
+        if (fs::exists(yol)) {
+            auto v = dosya_oku(yol);
+            PE32 pe(*v);
+            LzmaDetay detay;
+            auto akislar = lzma_asamasi(pe, kb, detay);
+            auto [girisler, ozet] = referanssiz_envanter(pe, akislar);
+            KONTROL(ozet.aday_giris == 437,
+                    "referanssız envanter IMGUIM: 437 aday (Python V474 "
+                    "ölçümüyle BİREBİR — 411 doğrulanmış + 26 aday-operand)");
+            KONTROL(ozet.vm_bolumu == ".Okv",
+                    "VM bölümü seçimi: .Okv (Ö27 sınıfı)");
+            auto anatomi = vm_stub_anatomi(pe, akislar, girisler);
+            KONTROL(!anatomi.hata && anatomi.derin_imm_olculen > 0,
+                    "stub anatomisi: derin imm ölçümü yapıldı");
+            auto isim = dinamik_isim_kayitlari(pe, &akislar);
+            KONTROL(isim.dll_adlari_benzersiz.size() == 18,
+                    "dinamik isim IMGUIM: 18 benzersiz DLL (Python Ö57 "
+                    "ölçümüyle BİREBİR)");
+            // emulator aşaması — küçük bütçeyle duman testi (hata YOK)
+            auto emu = emulator_asamasi(pe, akislar, 6, 4000);
+            KONTROL(!emu.hata && emu.kosulan_stub > 0,
+                    "emülatör aşaması: stub'lar GERÇEK yoldan koşuldu "
+                    "(H4 adım-1 C++ kapandı)");
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     std::string kok = argc > 1 ? argv[1] : ".";
     printf("vmp-suite test paketi (kök: %s)\n", kok.c_str());
@@ -1198,6 +1400,8 @@ int main(int argc, char** argv) {
         test_anti_analiz(kok, kb);
         test_faz0_sentinelleri(kok, kb);
         test_faz1(kok, kb);
+        test_emulatu();
+        test_faz2(kok, kb);
         entegrasyon(kok, kb);
     } catch (const KBHata& e) {
         KONTROL(false, e.what());

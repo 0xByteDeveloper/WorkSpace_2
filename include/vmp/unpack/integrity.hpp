@@ -17,7 +17,9 @@
 #include <string>
 #include <vector>
 
+#include "vmp/core/kb.hpp"
 #include "vmp/core/types.hpp"
+#include "vmp/pe/pe32.hpp"
 
 namespace vmp {
 
@@ -100,5 +102,47 @@ struct KozGozlem {
     std::string notlar;
 };
 KozGozlem kozcrc_gozlem_v525(const Bytes& v524, const Bytes& v525);
+
+// ── Faz-2: GF(2) çözücü + G2 image-CRC tablosu keşfi (probe_crc_kesif'ten
+//    kütüphaneye alındı — tools/ bağımsız aracıydı) ──────────────────────────
+
+/// M(x) = rotl(x,7) ^ x = b denkleminin GF(2) çözümü.
+/// 7 ile 32 aralarında asal → +7 döngüsü 32 adımda tüm bitleri dolaşır.
+/// Kernel {0, 0xFFFFFFFF} → 2 çözüm. Bulunamazsa false.
+bool gf2_rotl7_coz(uint32_t b, uint32_t cozum[2]);
+
+/// G2 image-CRC tablosu keşif bulgusu (tek kayıt adayı).
+struct ImageCrcBuluntu {
+    uint32_t seed = 0;
+    uint32_t tablo_konum = 0;  // tarama tamponu içi kayıt başlangıcı
+    uint32_t dst_rva = 0;      // taranan katmanın RVA'sı
+    bool ham_bolum = false;    // LZMA akışı mı ham bölüm mü
+    uint32_t adres = 0;        // çözülen a0 (CRC kapsamı başlangıcı)
+    uint32_t boyut = 0;        // CRC kapsamı boyu
+    uint32_t hash = 0;         // çözülen hash
+    int varyant = 0;           // 1: üçü-şifreli · 2: +negasyon · 3: hash-neg · 4: hash-açık
+    std::string evrim;         // "koz" (3.9.4) ya da "351" (CRCValueCryptor)
+};
+
+/// Keşif tarama aralığı (ham bölüm ya da çözülen akış).
+struct KesifTarama {
+    const uint8_t* veri = nullptr;
+    size_t boyut = 0;
+    uint32_t dst_rva = 0;
+    bool ham = false;
+};
+
+/// Sanal görüntü üzerinde image-CRC kayıt araması: koz evrimi
+/// (res=v^k · k'=rol7(k^v)) ve 3.5.1 evrimi (res=v^k · k'=rotl(k,7)^res)
+/// denenir; a0 pencere geçerliliği + CRC eşleşmesiyle doğrulanır.
+/// Bulgu yoksa dürüstçe boş döner (G2: MP kapalı profillerde tablo YOK).
+std::vector<ImageCrcBuluntu> image_crc_tara(
+    const std::vector<KesifTarama>& taramalar, const uint8_t* img,
+    size_t img_uzunluk, const uint8_t* img_var);
+
+/// Paketli PE + altın/orijinal görüntü üzerinden tam keşif: sanal görüntü
+/// kur (ham bölümler + LZMA akışları) + tüm katmanları tara.
+std::vector<ImageCrcBuluntu> image_crc_kesif(const PE32& pe, const KB& kb,
+                                             const Bytes& altin_veri);
 
 }  // namespace vmp

@@ -3,6 +3,10 @@
 #include "vmp/unpack/integrity.hpp"
 
 #include <algorithm>
+
+#include "vmp/unpack/lzma.hpp"
+
+#include <algorithm>
 #include <set>
 
 #include <cstring>
@@ -250,4 +254,170 @@ KozGozlem kozcrc_gozlem_v525(const Bytes& v524, const Bytes& v525) {
     return g;
 }
 
+
+// ═════════════ Faz-2: GF(2) çözücü + G2 image-CRC keşfi ═════════════════════
+
+bool gf2_rotl7_coz(uint32_t b, uint32_t cozum[2]) {
+    // Denklem: rotl(x,7)[p] = x[(p-7) mod 32] → b[p] = x[(p-7)%32] ^ x[p]
+    // → x[(cur-7)%32] = x[cur] ^ b[cur]  (bilinen bitten -7 yönünde yayılım;
+    //   gcd(25,32)=1 → 32 adımda tüm bitler).
+    // Faz-2 düzeltmesi: probe_crc_kesif'teki sürüm +7 yönünde YAYILIYOR ve
+    // b'yi YANLIŞ endeksliyordu (0/1000 rastgele vektör çözüyordu — gizli
+    // bug; G2 yalnız negatif bulgu ürettiği için hiç yakalanmamıştı).
+    for (uint32_t baslangic = 0; baslangic <= 1; ++baslangic) {
+        uint32_t x = baslangic;  // bit0 = başlangıç varsayımı
+        int cur = 0;
+        for (int adim = 0; adim < 32; ++adim) {
+            int onceki = ((cur - 7) % 32 + 32) % 32;
+            uint32_t xb = ((b >> cur) & 1u) ^ ((x >> cur) & 1u);
+            x = (x & ~(1u << onceki)) | (xb << onceki);
+            cur = onceki;
+        }
+        if ((rol32(x, 7) ^ x) == b) {
+            cozum[0] = x;
+            cozum[1] = x ^ 0xFFFFFFFFu;
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<ImageCrcBuluntu> image_crc_tara(
+    const std::vector<KesifTarama>& taramalar, const uint8_t* img,
+    size_t img_uzunluk, const uint8_t* img_var) {
+    std::vector<ImageCrcBuluntu> buluntular;
+    // boyut hipotezleri: tam parça [3841,4096] (intel.cc:21447) + 12k
+    std::vector<uint32_t> boyutlar;
+    for (uint32_t s = 3841; s <= 4096; ++s) boyutlar.push_back(s);
+    for (uint32_t s = 12; s < 3841; s += 12) boyutlar.push_back(s);
+
+    for (const auto& T : taramalar) {
+        for (size_t o = 0; o + 36 <= T.boyut; o += 4) {
+            uint32_t s0, s1, s2;
+            memcpy(&s0, T.veri + o, 4);
+            memcpy(&s1, T.veri + o + 4, 4);
+            memcpy(&s2, T.veri + o + 8, 4);
+            if ((s0 | s1) == 0) continue;
+            for (uint32_t boy : boyutlar) {
+                // ── koz evrimi (kampanya 3.9.4, V525 kanıtlı):
+                //    res=v^k · k' = rol7(k ^ v)
+                {
+                    uint32_t k1 = s1 ^ boy;
+                    uint32_t seed = ((k1 >> 7) | (k1 << 25)) ^ s0;  // rotr7^s0
+                    uint32_t a0 = s0 ^ seed;
+                    if (a0 != 0 && a0 < img_uzunluk &&
+                        uint64_t(a0) + boy <= img_uzunluk && img_var[a0]) {
+                        uint32_t k2 = rol32(k1 ^ s1, 7);
+                        uint32_t h0 = s2 ^ k2;
+                        uint32_t crc = crc32_hesapla(img + a0, boy);
+                        int varyant = 0;
+                        if (h0 == crc) varyant = 1;
+                        else if (h0 == 0u - crc) varyant = 2;
+                        else if (s2 == 0u - crc) varyant = 3;
+                        else if (s2 == crc) varyant = 4;
+                        if (varyant) {
+                            ImageCrcBuluntu b;
+                            b.seed = seed;
+                            b.tablo_konum = uint32_t(o);
+                            b.dst_rva = T.dst_rva;
+                            b.ham_bolum = T.ham;
+                            b.adres = a0;
+                            b.boyut = boy;
+                            b.hash = s2;
+                            b.varyant = varyant;
+                            b.evrim = "koz";
+                            buluntular.push_back(b);
+                            if (buluntular.size() > 8) return buluntular;
+                        }
+                    }
+                }
+                // ── 3.5.1 evrimi (crypto.h CRCValueCryptor):
+                //    res=v^k · k' = rotl(k,7) ^ res
+                {
+                    uint32_t b_vec = (s1 ^ boy) ^ s0;
+                    uint32_t cozum[2];
+                    if (!gf2_rotl7_coz(b_vec, cozum)) continue;
+                    for (int c = 0; c < 2; ++c) {
+                        uint32_t seed = cozum[c];
+                        uint32_t a0 = s0 ^ seed;
+                        if (a0 == 0 || a0 >= img_uzunluk ||
+                            uint64_t(a0) + boy > img_uzunluk || !img_var[a0])
+                            continue;
+                        uint32_t k1 = rol32(seed, 7) ^ a0;
+                        uint32_t k2 = rol32(k1, 7) ^ boy;
+                        uint32_t h0 = s2 ^ k2;
+                        uint32_t crc = crc32_hesapla(img + a0, boy);
+                        int varyant = 0;
+                        if (h0 == crc) varyant = 1;
+                        else if (h0 == 0u - crc) varyant = 2;
+                        else if (s2 == 0u - crc) varyant = 3;
+                        else if (s2 == crc) varyant = 4;
+                        if (varyant) {
+                            ImageCrcBuluntu b;
+                            b.seed = seed;
+                            b.tablo_konum = uint32_t(o);
+                            b.dst_rva = T.dst_rva;
+                            b.ham_bolum = T.ham;
+                            b.adres = a0;
+                            b.boyut = boy;
+                            b.hash = s2;
+                            b.varyant = varyant;
+                            b.evrim = "351";
+                            buluntular.push_back(b);
+                            if (buluntular.size() > 8) return buluntular;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return buluntular;
+}
+
+std::vector<ImageCrcBuluntu> image_crc_kesif(const PE32& pe, const KB& kb,
+                                             const Bytes& altin_veri) {
+    // sanal görüntü: ÖNCE ham bölümler (VA→raw eşlem), ÜSTÜNE akışlar
+    LzmaDetay detay;
+    std::map<uint32_t, Bytes> akislar;
+    try {
+        akislar = lzma_asamasi(pe, kb, detay);
+    } catch (const HataRaporu&) {
+        akislar.clear();  // paketlenmemiş profil — ham bölümlerle devam
+    }
+    uint32_t img_sonu = 0;
+    for (const auto& b : pe.bolumler)
+        img_sonu = std::max(img_sonu, b.va + std::max(b.vsz, b.rsz));
+    std::vector<uint8_t> img(img_sonu, 0);
+    std::vector<uint8_t> img_var(img_sonu, 0);
+    for (const auto& b : pe.bolumler) {
+        if (b.rsz == 0 || b.ham >= pe.veri.size()) continue;
+        for (uint32_t i = 0; i < b.rsz && b.va + i < img_sonu; ++i) {
+            if (size_t(b.ham) + i < pe.veri.size()) {
+                img[b.va + i] = pe.veri[b.ham + i];
+                img_var[b.va + i] = 1;
+            }
+        }
+    }
+    for (auto& [dst, icerik] : akislar) {
+        for (size_t i = 0; i < icerik.size() && size_t(dst) + i < img.size();
+             ++i) {
+            img[dst + i] = icerik[i];
+            img_var[dst + i] = 1;
+        }
+    }
+    // altın görüntü katkısı: çözülmemiş aralıklar orijinalden (isteğe bağlı;
+    // bulgu doğrulaması yalnız img içindeki GEÇERLİ baytlarla yapılır)
+    (void)altin_veri;
+    // tarama konumları: akışlar + ham bölümler
+    std::vector<KesifTarama> taramalar;
+    for (auto& [dst, icerik] : akislar)
+        taramalar.push_back({icerik.data(), icerik.size(), dst, false});
+    for (const auto& b : pe.bolumler) {
+        if (b.rsz >= 0x100 && size_t(b.ham) + b.rsz <= pe.veri.size())
+            taramalar.push_back({pe.veri.data() + b.ham, b.rsz, b.va, true});
+    }
+    return image_crc_tara(taramalar, img.data(), img.size(), img_var.data());
+}
+
 }  // namespace vmp
+

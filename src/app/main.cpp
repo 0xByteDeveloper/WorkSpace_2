@@ -15,6 +15,7 @@
 #include "vmp/emulator/livestep.hpp"
 #include "vmp/unpack/integrity.hpp"
 #include "vmp/unpack/loader_meta.hpp"
+#include "vmp/vm/referanssiz.hpp"
 #include "vmp/vm/tohum.hpp"
 #include "vmp/vm/x86mini.hpp"
 
@@ -436,6 +437,97 @@ static int komut_analyze(int argc, char** argv) {
     }
 }
 
+// ── Faz-2: referanssız devirt — envanter + anatomi + emülatör (V474/V475) ──
+static int komut_referanssiz(int argc, char** argv) {
+    std::string dosya;
+    int ornek = 40;
+    for (int i = 2; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--ornek" && i + 1 < argc) ornek = atoi(argv[++i]);
+        else if (dosya.empty()) dosya = a;
+    }
+    if (dosya.empty()) {
+        fprintf(stderr, "hata: dosya verilmedi\n");
+        return 2;
+    }
+    try {
+        vmp::KB kb = vmp::KB::yukle("knowledge");
+        kb.dogrula();
+        auto veri = vmp::dosya_oku(dosya);
+        if (!veri) {
+            fprintf(stderr, "hata: dosya okunamadı\n");
+            return 1;
+        }
+        vmp::PE32 pe(*veri);
+        vmp::LzmaDetay detay;
+        auto akislar = vmp::lzma_asamasi(pe, kb, detay);
+        printf("referanssız devirt — envanter + anatomi + isim + emülatör\n");
+        printf("girdi: %s · akış %zu\n\n", dosya.c_str(), akislar.size());
+        auto r = vmp::referanssiz_devirt(pe, akislar);
+        printf("[ENVANTER]\n");
+        printf("  aday giriş: %d · benzersiz hedef: %d\n",
+               r.envanter_ozet.aday_giris, r.envanter_ozet.benzersiz_hedef);
+        printf("  koçan-tarzı push+e8: %d · düz e8: %d\n",
+               r.envanter_ozet.kocan_tarzi_push_e8, r.envanter_ozet.duz_e8);
+        printf("  VM bölümü: %s\n", r.envanter_ozet.vm_bolumu.c_str());
+        printf("  not: %s\n", r.envanter_ozet.notlar.c_str());
+        if (r.anatomi_var) {
+            printf("\n[STUB ANATOMİSİ]\n");
+            for (const auto& [ad, n] : r.anatomi.prolog_dagilimi)
+                printf("  prolog %s: %d\n", ad.c_str(), n);
+            printf("  VIP=RETADDR girişi: %d · ASCII ad: %d\n",
+                   r.anatomi.vip_retaddr_giris, r.anatomi.ascii_ad_sayisi);
+            printf("  decoy-yamalı giriş: %d\n", r.anatomi.decoy_yamali_giris);
+            printf("  derin imm: %d ölçüldü · %d benzersiz (oran %.3f)\n",
+                   r.anatomi.derin_imm_olculen, r.anatomi.derin_imm_benzersiz,
+                   r.anatomi.derin_imm_benzersiz_orani);
+            for (size_t i = 0; i < r.anatomi.ornekler.size() && i < 6; ++i) {
+                const auto& o = r.anatomi.ornekler[i];
+                printf("    vm=%s sev1=%s sev2=%s yama=%d imm=%s reg=%d\n",
+                       vmp::hex0x(o.vm_rva).c_str(), vmp::hex0x(o.sev1).c_str(),
+                       vmp::hex0x(o.sev2).c_str(), int(o.decoy_yama),
+                       vmp::hex0x(o.derin_imm).c_str(), o.imm_reg);
+            }
+            printf("  ders: %s\n", r.anatomi.ders.c_str());
+        }
+        printf("\n[DİNAMİK İSİM KAYITLARI]\n");
+        printf("  hint/name kaydı: %d · benzersiz DLL: %zu\n",
+               r.dinamik_isimler.hint_name_kayit_sayisi,
+               r.dinamik_isimler.dll_adlari_benzersiz.size());
+        for (size_t i = 0; i < r.dinamik_isimler.dll_adlari_benzersiz.size() &&
+                            i < 10;
+             ++i)
+            printf("    DLL: %s\n",
+                   r.dinamik_isimler.dll_adlari_benzersiz[i].c_str());
+        if (r.emulator_var) {
+            printf("\n[EMÜLATÖR AŞAMASI — H4 adım-1]\n");
+            printf("  koşulan stub: %d · deterministik terminal: %d (oran "
+                   "%.3f)\n",
+                   r.emulator.kosulan_stub, r.emulator.deterministik_terminal,
+                   r.emulator.deterministik_oran);
+            printf("  ortalama çatal: %.1f\n", r.emulator.ortalama_catal);
+            for (const auto& [durum, n] : r.emulator.durum_dagilimi)
+                printf("    durum %s: %d\n", durum.c_str(), n);
+            for (size_t i = 0; i < r.emulator.terminal_ornekleri.size() &&
+                                i < 8;
+                 ++i) {
+                const auto& t = r.emulator.terminal_ornekleri[i];
+                printf("    e8=%s %s vip=%s slot=%s belirsiz=%d yol=%d "
+                       "çatal=%d\n",
+                       vmp::hex0x(t.e8_rva).c_str(), t.durum.c_str(),
+                       t.vip_aday ? vmp::hex0x(*t.vip_aday).c_str() : "-",
+                       t.vip_slot ? vmp::hex0x(*t.vip_slot).c_str() : "-",
+                       t.vip_belirsiz, t.yol, t.catal);
+            }
+        }
+        printf("\n%s\n", r.kalan_halka.c_str());
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "hata: %s\n", e.what());
+        return 1;
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         yardim();
@@ -444,6 +536,7 @@ int main(int argc, char** argv) {
     std::string komut = argv[1];
     if (komut == "unpack") return komut_unpack(argc, argv);
     if (komut == "analyze") return komut_analyze(argc, argv);
+    if (komut == "referanssiz-devirt") return komut_referanssiz(argc, argv);
     if (komut == "matris") return komut_matris(argc, argv);
     if (komut == "kozcrc") return komut_kozcrc(argc, argv);
     if (komut == "delta-k") return komut_delta_k();

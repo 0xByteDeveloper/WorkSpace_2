@@ -19,11 +19,29 @@ her iddia regression koşusuyla yeniden üretilebilir.
 | Δk bütünlük imza düzeltmesi | V484/V493 | ✅ tablo: MOB 0x8a231d78 · SING 0x862a063d |
 | KozCRC disk-CRC (CrcLayout) | V525 | ✅ vmp_crc32 doğrulandı: 0x00946bfb/0x2f089a8a + 40-bayt pencere + δ-rotasyonları (R4/R5) |
 | Unicorn livestep emülatörü | V493 k4/s4 | 🔧 motor hazır (REGPATCH/MEMPATCH/EBX-izleme); uzun koşular Faz-7 |
+| Loader-meta şema ayrıştırıcı (G1) | universalObfus kaynağı | ✅ PACKER 4 fixture'ta ölçümlü · CRCValueCryptor portu (R8) |
+| Mesaj/SDK/CompilationType (G5-G7) | common.h + files.cc | ✅ 5+1 mesaj · 14 SDK · Ultra=Mutate+VM · menü görünümü |
+| Katmanlı anti-VM/anti-debug (G3-G4) | core.cc:264-914 | ✅ decoded-LZMA katmanında kanıt (MOB .text: 3 CPUID+2 DR) |
 | Kalkan (anti-VM hook paketi) | V529 | 🔧 runtime/kalkan_v529c.c — Windows hedefi (kaynak birebir) |
 
 **Hâlâ açık hedefler (dürüst)**: devirtualization (769/515 fonksiyon bytecode kaldı),
 IAT rebuild'in tam kapanışı, SING 657KB şifreli blok, menü-inşa döngüsü, VMware
 backdoor (.vmx reçetesi). "Çözüldü" = regression koşusu yeşil + kanıt dosyası.
+
+## SSS-Tier oturumu (19.12.2026)
+
+universalObfusPublicSrc (VMProtect 3.5.1 tabanlı protector kaynağı, ZIP
+d93ef6fa…) referansıyla: **Faz 0** bağımsız baseline denetimi → **Faz 1**
+kaynak profili + eşleştirme matrisi (reports/matrix/) → **G1** loader-meta
+şema ayrıştırıcı → **G5/G6/G7** mesaj/SDK/koruma-türü + menü görünümü →
+**G3/G4** katmanlı anti-VM/anti-debug analizcisi. Kanıt zinciri:
+96/96 test · evidence/source_manifest.json · knowledge/kaynak_harita.yaml.
+
+```bash
+vmp_tool loader-meta <dosya>    # loader şema tabloları (runtime/loader.h)
+vmp_tool koruma <dosya>         # mesaj/SDK/CompilationType + menü görünümü
+vmp_tool anti-analiz <dosya>    # katmanlı anti-VM/anti-debug (LZMA üstünden)
+```
 
 ## Derleme
 

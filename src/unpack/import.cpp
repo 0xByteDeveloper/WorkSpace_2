@@ -192,6 +192,27 @@ ImportRapor import_asamasi(const PE32& pe,
                         }
                         if (rapor.y17.size() >= 2) break;
                     }
+                    // Rapor-2 §6.2 KADEME 2: 4-dilim (≥25B) bulamadıysa
+                    // 3-dilim (≥17B, key[1] 256-değer brute + V334 zincir
+                    // filtresi ≥3) — kısa kayıt/dar pencere senaryoları.
+                    // (Eski kodda y17_saldiri_3dilim ÖLÜ KODTU — hiç
+                    // çağrılmıyordu.)
+                    if (rapor.y17.empty()) {
+                        for (auto& [etiket, buf] : hedefler) {
+                            for (const auto& pt : metinler) {
+                                if (pt.size() < 17) continue;
+                                Bytes kisa(pt.begin(),
+                                           pt.begin() +
+                                               std::min<size_t>(pt.size(), 20));
+                                for (auto& b :
+                                     y17_saldiri_3dilim(*buf, kisa, 1)) {
+                                    b.kaynak = etiket + " (3-dilim kademeli)";
+                                    rapor.y17.push_back(std::move(b));
+                                }
+                            }
+                            if (rapor.y17.size() >= 2) break;
+                        }
+                    }
                 }
             }
         }

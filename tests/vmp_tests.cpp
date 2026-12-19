@@ -290,6 +290,40 @@ static void test_y17() {
     KONTROL(bulgular.size() == 1 && bulgular[0].key == key &&
                 bulgular[0].konum == konum,
             "4-dilim saldırı anahtarı buldu");
+    // Rapor-2 §6.2: 3-dilim kademesi (≥17B + key[1] brute) — kısa metin.
+    // Zincir filtresi (≥3 NUL-sonlu kayıt) gerçekçe: 18+11+11+11 baytlık
+    // kayıt zinciri (ilk kayıt ≥17 → çapa 0/8/16 düşer)
+    uint32_t key3 = 0x2B7A81F3u;
+    std::string acik3 = "NtQueryInformation";  // 18 bayt (4-dilim ≥25 YOK)
+    Bytes buf3(0x100, 0x55);
+    size_t konum3 = 0x30;
+    {
+        // NOT: 3-dilim çapası (i=0/8/16) key bayt-1'i GÖREMEZ (b1 yalnız
+        // i=24..31'de gözlemlenir) — zincirde ≥25 karakterlik kayıt b1'i
+        // sabitler (gerçek Y17 kayıtları uzun API adları içerir)
+        const char* kayitlar[] = {"NtQueryInformation",
+                                  "NtQueryInformationProcess",  // 25 → b1 sabit
+                                  "GetTickCount", "VirtualAlloc", nullptr};
+        size_t p = konum3;
+        for (int r = 0; kayitlar[r]; ++r) {
+            std::string kr = kayitlar[r];
+            for (size_t i = 0; i <= kr.size(); ++i)  // NUL dahil
+                buf3[p + i] = uint8_t(
+                    (i < kr.size() ? uint8_t(kr[i]) : 0) ^
+                    ((rol32(key3, unsigned(i)) + i) & 0xFF));
+            p += kr.size() + 1;
+        }
+    }
+    auto b3 = y17_saldiri_3dilim(buf3, yap(acik3), 1);
+    KONTROL(b3.size() == 1 && b3[0].key == key3 && b3[0].konum == konum3 &&
+                b3[0].bruteforce_kullandi,
+            "3-dilim saldırı (key[1] brute) 19-bayt metinden anahtarı buldu "
+            "— Rapor-2 kademe-2 aktif");
+    // negatif: 16 bayt metin → 3-dilim de çalışmaz (≥17 şartı)
+    std::string kisa16 = "GetTickCount1234";  // 16 bayt
+    Bytes buf4(0x100, 0x33);
+    auto b4 = y17_saldiri_3dilim(buf4, yap(kisa16), 1);
+    KONTROL(b4.empty(), "3-dilim: 16-bayt metin reddedilir (≥17 şartı)");
 }
 
 // ── 6) KozCRC ───────────────────────────────────────────────────────────────

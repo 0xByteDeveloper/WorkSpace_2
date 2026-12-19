@@ -5,10 +5,13 @@
 #include "vmp/analysis/koruma.hpp"
 
 #include <cstring>
+#include <set>
 
+#include "vmp/analysis/anti_analiz.hpp"
 #include "vmp/analysis/tespit.hpp"
 #include "vmp/core/hexutil.hpp"
 #include "vmp/unpack/loader_meta.hpp"
+#include "vmp/vm/tohum.hpp"
 
 namespace vmp {
 
@@ -77,10 +80,28 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
     const Dugum* harita = kb.dosya("kaynak_harita");
     if (!harita) throw KBHata("knowledge/kaynak_harita.yaml yok (G5-G7 profili)");
 
+    // Kampanya runtime kanıtları ÖRNEK-kapsamlıdır (Faz-0 sıfır-sahte-çıktı):
+    // yalnız analiz edilen dosya KB'de kayıtlı kampanya ikililerinden biriyse
+    // (sha256 eşleşmesi) bağlanır — MOB/SING kampanyasındaki tetik kanıtı
+    // rastgele bir temiz EXE'ye "runtime-kanıt" olarak YAZILAMAZ.
+    const bool kampanya_ornegi = [&]() {
+        const Dugum* altin = kb.dosya("altin");
+        if (!altin) return false;
+        const Dugum* ikililer = altin->al("ikililer");
+        if (!ikililer) return false;
+        std::string ornek_sha = sha256_hex(veri);
+        for (const auto& ad : ikililer->siralama) {
+            const Dugum* blg = ikililer->al(ad);
+            if (blg && blg->metin_veya("sha256") == ornek_sha) return true;
+        }
+        return false;
+    }();
+
     // ── G5: mesaj sınıflandırıcı (common.h:36-55 — 5+1 sınıf) ───────────────
     const Dugum* mesaj_kb = harita->al("mesajlar");
     if (!mesaj_kb) throw KBHata("kaynak_harita.mesajlar yok");
-    // kampanya runtime kanıtları (anti_debug/anti_vm yaml'larından)
+    // kampanya runtime kanıtları (anti_debug/anti_vm yaml'larından) —
+    // yalnız kampanya örneklerinde geçerli (yukarıdaki sha256 kapsamı)
     static const char* RUNTIME_KANIT[][2] = {
         {"MESSAGE_DEBUGGER_FOUND", "V527 (vlm_v527.json) — VLM doğrulamalı ekran"},
         {"MESSAGE_VIRTUAL_MACHINE_FOUND",
@@ -123,12 +144,13 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
                        "şifreli (string_manager.cc:32-105) — çözüm V488/"
                        "V490 modelinde (string_sifre aşaması)";
         }
-        for (auto& rk : RUNTIME_KANIT)
-            if (rk[0] == b.kimlik && b.statu != "statik-bulundu") {
-                b.statu = (b.statu == "kaynak-profili") ? "runtime-kanit"
-                                                        : b.statu;
-                b.kanit += " · kampanya: " + std::string(rk[1]);
-            }
+        if (kampanya_ornegi)
+            for (auto& rk : RUNTIME_KANIT)
+                if (rk[0] == b.kimlik && b.statu != "statik-bulundu") {
+                    b.statu = (b.statu == "kaynak-profili") ? "runtime-kanit"
+                                                            : b.statu;
+                    b.kanit += " · kampanya: " + std::string(rk[1]);
+                }
         if (b.statu == "statik-bulundu") ++r.mesaj_statik;
         r.mesajlar.push_back(std::move(b));
     }
@@ -206,67 +228,216 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
         };
     }
 
-    // ── Menü görünümü (SSS-Tier §6.2 — evet/hayır yerine kanıt satırları) ───
+    // ── Menü görünümü (SSS-Tier §6.2 — SIFIR-SAHE-ÇIKTI ilkesi, Faz-0) ─────
+    // Her satır gerçek kanıt zincirinden hesaplanır; kanıt yoksa "Kanıt yok"
+    // yazılır. Eski kod 'statu != yok' kontrolüyle Debugger/VM satırlarını
+    // her dosyada pozitif basıyordu — temiz EXE'de bile. Artık:
+    //   kanıt = statik mesaj bulgusu ∪ anti-analiz talimat bulguları ∪
+    //           loader-meta tabloları ∪ PE başlık/DataDirectory bayrakları.
     TespitRapor t = tespit_asamasi(pe, kb);
     LoaderMetaRapor lm = loader_meta_ayristir(pe);
+    AntiAnalizRapor aa = anti_analiz(pe, kb);
+    TohumRapor th = tohum_asamasi(pe, kb);  // VM dispatch-site kanıtı
     auto packer_bulundu = [&]() {
         for (const auto& x : lm.tablolar)
             if (x.tur == "PACKER_INFO" && x.bulundu) return true;
         return false;
     };
+    auto tablo_bul = [&](const char* tur) {
+        const TabloBulgu* tb = nullptr;
+        for (const auto& x : lm.tablolar)
+            if (x.tur == tur && x.bulundu) tb = &x;
+        return tb;
+    };
+    // DataDirectory okuyucu (PE32 opsiyonel başlık; directory[i] → {rva, boyut})
+    auto dd_oku = [&](int dizin_no) -> std::pair<uint32_t, uint32_t> {
+        size_t dd = size_t(pe.e_lfanew) + 24 + 96 + size_t(dizin_no) * 8;
+        if (dd + 8 > pe.veri.size()) return {0, 0};
+        uint32_t rva, boy;
+        memcpy(&rva, pe.veri.data() + dd, 4);
+        memcpy(&boy, pe.veri.data() + dd + 4, 4);
+        return {rva, boy};
+    };
+    // anti-analiz sayımları (talimat-düzeyi kanıt)
+    int dbg_bulgu_adet = 0, vm_bulgu_adet = 0;
+    bool dbg_talimat_kanit = false, vm_talimat_kanit = false;
+    for (const auto& b : aa.bulgular) {
+        if (b.kategori == "anti-debug") {
+            dbg_bulgu_adet += b.adet;
+            if (b.guven != "low" || b.katman.find("özgün") != std::string::npos)
+                dbg_talimat_kanit = true;
+        } else if (b.kategori == "anti-vm") {
+            vm_bulgu_adet += b.adet;
+            vm_talimat_kanit = true;
+        }
+    }
+    // mesaj kanıtları
+    const MesajBulgu *m_dbg = nullptr, *m_vm = nullptr;
+    for (const auto& m : r.mesajlar) {
+        if (m.kimlik == "MESSAGE_DEBUGGER_FOUND") m_dbg = &m;
+        if (m.kimlik == "MESSAGE_VIRTUAL_MACHINE_FOUND") m_vm = &m;
+    }
     auto menu_ekle = [&](const std::string& sekme, const std::string& anahtar,
                          const std::string& deger, const std::string& kanit) {
         r.menu.push_back({sekme, anahtar, deger, kanit});
     };
-    // File sekmesi
+
+    // ── File sekmesi ─────────────────────────────────────────────────────────
     menu_ekle("File", "Pack the Output File",
-              packer_bulundu() ? "Evet" : "Bilinmiyor",
+              packer_bulundu() ? "Evet" : "Hayır",
               packer_bulundu()
                   ? "PACKER_INFO tablosu + LZMA akışları (loader-meta, G1)"
-                  : "PACKER_INFO çapası bulunamadı");
-    menu_ekle("File", "Memory Protection", "Bilinmiyor",
-              "kaynak: cpMemoryProtection biti (core.h:13) — binary kanıtı "
-              "için SECTION_INFO/runtime gözlem gerekir");
-    menu_ekle("File", "Import Protection",
-              t.iat_ipucu.empty() ? "Bilinmiyor" : "Evet (ipucu)",
-              t.iat_ipucu.empty()
-                  ? "IAT düzeni ipucu yok"
-                  : t.iat_ipucu + " (SING .UzA1 düzeni — V466)");
-    menu_ekle("File", "Resource Protection", "Bilinmiyor",
-              "kaynak: cpResourceProtection biti (core.h:14) — kaynak "
-              "pefile.cc:5292 resource_section_info yazar");
-    // Detection sekmesi
-    bool dbg_kaynak = false, vm_kaynak = false;
-    for (const auto& m : r.mesajlar) {
-        if (m.kimlik == "MESSAGE_DEBUGGER_FOUND" &&
-            m.statu != "yok") dbg_kaynak = true;
-        if (m.kimlik == "MESSAGE_VIRTUAL_MACHINE_FOUND" &&
-            m.statu != "yok") vm_kaynak = true;
+                  : "PACKER_INFO çapası bulunamadı · teşhis: " + t.teshis);
+    {
+        // Memory Protection: SECTION_INFO (loader.cc:2182) / CRC_INFO kanıtı.
+        // G2 bulgusu: MP kapalıysa SECTION_INFO yazılmaz; tablo yokluğu
+        // MP-kapalı ile UYUMLU ama tek başına kanıt değil.
+        const TabloBulgu* si = tablo_bul("SECTION_INFO");
+        std::string deger, kanit;
+        if (si) {
+            deger = "Evet";
+            kanit = std::to_string(si->kayit_sayisi) +
+                    " SECTION_INFO kaydı (loader-meta, G1) — cpMemoryProtection";
+        } else if (lm.crc_seed_biliniyor && !lm.crc_kayitlari.empty()) {
+            deger = "Evet";
+            kanit = std::to_string(lm.crc_kayitlari.size()) +
+                    " CRC_INFO kaydı çözüldü — bellek-CRC katmanı";
+        } else {
+            deger = "Kanıt yok";
+            kanit = "SECTION_INFO/CRC_INFO tablosu bulunamadı · G2: MP kapalı "
+                    "profilde tablo yazılmaz (uyumlu) — kesin karar için "
+                    "MP-açık fixture gerekir";
+        }
+        menu_ekle("File", "Memory Protection", deger, kanit);
     }
-    menu_ekle("Detection", "Debugger",
-              dbg_kaynak ? "Kullanıcı+Çekirdek (profil)" : "Bilinmiyor",
-              "kaynak: ExportedIsDebuggerPresent(check_kernel_mode) — "
-              "core.cc:402-914; 13 kontrol haritası (anti_debug.yaml)");
-    menu_ekle("Detection", "Virtualization Tools",
-              vm_kaynak ? "Evet (profil)" : "Bilinmiyor",
-              "kaynak: ExportedIsVirtualMachinePresent — core.cc:264-400; "
-              "5 bacak envanteri (anti_vm.yaml, kalkan tarafı çözülmüş)");
-    // Additional sekmesi
+    menu_ekle("File", "Import Protection",
+              t.iat_ipucu.empty() && !aa.import_dizini_yok
+                  ? "Kanıt yok"
+                  : "Evet",
+              t.iat_ipucu.empty()
+                  ? (aa.import_dizini_yok
+                         ? "import dizini RVA=0 (DataDirectory[1]) — "
+                           "cpImportProtection etkisi"
+                         : "IAT düzeni ipucu yok · import dizini mevcut")
+                  : t.iat_ipucu + " (SING .UzA1 düzeni — V466)");
+    {
+        // Resource Protection: .rsrc bölümünün diskte malzemesi var mı?
+        const Bolum* rsrc = pe.bolum(".rsrc");
+        std::string deger, kanit;
+        if (!rsrc) {
+            deger = "Kaynak bölüm yok";
+            kanit = "PE'de .rsrc bölümü bulunamadı";
+        } else if (rsrc->rsz == 0 && rsrc->vsz > 0) {
+            deger = "Evet";
+            kanit = ".rsrc rsz=0/vsz=" + hex0x(rsrc->vsz) +
+                    " — kaynak verisi malzemeye bekliyor (cpResourceProtection)";
+        } else {
+            deger = "Hayır";
+            kanit = ".rsrc ham verisi diskte mevcut (rsz=" +
+                    hex0x(rsrc->rsz) + ")";
+        }
+        menu_ekle("File", "Resource Protection", deger, kanit);
+    }
+
+    // ── Detection sekmesi ────────────────────────────────────────────────────
+    {
+        // Debugger: mesaj-kanıtı ∪ talimat-kanıtı ∪ runtime-kanıtı.
+        // Kaynak profili ('VMP bu kontrolü YAPABİLİR') binary kanıtı DEĞİLDİR.
+        std::string deger, kanit;
+        bool statik_mesaj = m_dbg && m_dbg->statu == "statik-bulundu";
+        bool runtime = m_dbg && m_dbg->statu == "runtime-kanit";
+        if (runtime) {
+            deger = "Evet (runtime)";
+            kanit = "kampanya runtime kanıtı bağlı (V527)";
+        } else if (statik_mesaj) {
+            deger = "Evet";
+            kanit = "MESSAGE_DEBUGGER_FOUND plaintext bulundu + " +
+                    std::to_string(dbg_bulgu_adet) +
+                    " anti-debug talimat bulgusu (anti-analiz)";
+        } else if (dbg_talimat_kanit) {
+            deger = "Evet";
+            kanit = std::to_string(dbg_bulgu_adet) +
+                    " anti-debug talimat bulgusu (DR/RDTSC/INT2D — anti-analiz)";
+        } else {
+            deger = "Kanıt yok";
+            kanit = "binary'de anti-debug kanıtı bulunamadı (mesaj şifreli "
+                    "katmanda olabilir — runtime gözlem gerekir)";
+        }
+        menu_ekle("Detection", "Debugger", deger, kanit);
+    }
+    {
+        std::string deger, kanit;
+        bool statik_mesaj = m_vm && m_vm->statu == "statik-bulundu";
+        bool runtime = m_vm && m_vm->statu == "runtime-kanit";
+        bool vmxh = false;
+        for (const auto& b : aa.bulgular)
+            if (b.yontem_ailesi.find("VMXh") != std::string::npos) vmxh = true;
+        if (runtime) {
+            deger = "Evet (runtime)";
+            kanit = "kampanya runtime kanıtı bağlı (V525)";
+        } else if (statik_mesaj || vmxh) {
+            deger = "Evet";
+            kanit = std::string(statik_mesaj
+                                    ? "MESSAGE_VIRTUAL_MACHINE_FOUND plaintext; "
+                                    : "") +
+                    (vmxh ? "VMware backdoor VMXh sabiti; " : "") +
+                    std::to_string(vm_bulgu_adet) + " anti-VM talimat bulgusu";
+        } else if (vm_talimat_kanit) {
+            deger = "Evet";
+            kanit = std::to_string(vm_bulgu_adet) +
+                    " anti-VM talimat bulgusu (CPUID/vendor — anti-analiz)";
+        } else {
+            deger = "Kanıt yok";
+            kanit = "binary'de anti-VM kanıtı bulunamadı";
+        }
+        menu_ekle("Detection", "Virtualization Tools", deger, kanit);
+    }
+
+    // ── Additional sekmesi ───────────────────────────────────────────────────
     menu_ekle("Additional", "Segments", std::to_string(pe.bolumler.size()) + " bölüm",
               t.rsz0_bolumler.empty()
                   ? "rsz=0 bölüm yok"
                   : "rsz=0 (malzemeye bekleyen): " +
                         std::to_string(t.rsz0_bolumler.size()) + " bölüm");
-    menu_ekle("Additional", "Strip Debug Information", "Bilinmiyor",
-              "kaynak: cpStripDebugInfo biti (core.h:18) — debug directory "
-              "yapısı incelenmeli");
-    menu_ekle("Additional", "Strip Relocations", "Bilinmiyor",
-              "kaynak: cpStripFixups biti (core.h:10) — FIXUP_INFO/loader.cc:"
-              "840-865 şeması hazır (G1)");
-    // Messages sekmesi: her sınıfın özeti
+    {
+        // Strip Debug Information: DataDirectory[6] (Debug) gerçek bayrağı.
+        auto [dd_rva, dd_boy] = dd_oku(6);
+        menu_ekle("Additional", "Strip Debug Information",
+                  (dd_rva == 0 && dd_boy == 0) ? "Dizin yok" : "Hayır",
+                  (dd_rva == 0 && dd_boy == 0)
+                      ? "DataDirectory[6]=0 — debug dizini strip edilmiş ya "
+                        "da hiç üretilmemiş"
+                      : "debug dizini mevcut: rva=" + hex0x(dd_rva) + " boy=" +
+                            hex0x(dd_boy));
+    }
+    {
+        // Strip Relocations: IMAGE_FILE_RELOCS_STRIPPED (0x0001) + DataDirectory[5].
+        const TabloBulgu* fx = tablo_bul("FIXUP_INFO");
+        bool bayrak = (pe.karakteristik & 0x0001) != 0;  // RELOCS_STRIPPED
+        auto [dd_rva, dd_boy] = dd_oku(5);
+        std::string deger, kanit;
+        if (bayrak) {
+            deger = "Evet";
+            kanit = "IMAGE_FILE_RELOCS_STRIPPED bayrağı set (FileHeader)";
+        } else if (dd_rva == 0 && dd_boy == 0) {
+            deger = "Dizin yok";
+            kanit = "DataDirectory[5]=0 — reloc dizini strip edilmiş ya da "
+                    "hiç üretilmemiş (RELOCS_STRIPPED bayrağı set değil)";
+        } else {
+            deger = "Hayır";
+            kanit = "reloc dizini mevcut: rva=" + hex0x(dd_rva) + " boy=" +
+                    hex0x(dd_boy) +
+                    (fx ? " · FIXUP_INFO tablosu da bulundu (loader-meta)"
+                        : "");
+        }
+        menu_ekle("Additional", "Strip Relocations", deger, kanit);
+    }
+
+    // ── Messages sekmesi: her sınıfın özeti ──────────────────────────────────
     for (const auto& m : r.mesajlar)
         menu_ekle("Messages", m.kimlik, m.statu, kirp(m.kanit));
-    // Functions sekmesi
+
+    // ── Functions sekmesi ────────────────────────────────────────────────────
     menu_ekle("Functions", "Protected Functions",
               r.sdk_statik ? std::to_string(r.sdk_statik) + " işaret"
                            : "işaret yok",
@@ -274,15 +445,38 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
                   ? "SDK marker statik bulgu (G6)"
                   : "SDK işaretleyicileri derlemede tüketilir (intel.cc:"
                     "19579) — bölge tespiti tohum/CFG aşamasında (V469)");
-    menu_ekle("Functions", "Compilation Types",
-              "Virtualization / Mutation / Ultra",
-              "Ultra = Mutate+CompileToVM (intel.cc:18443 — bileşik, "
-              "ayrı sınıflandırma zorunlu)");
-    // 3.8+ VM sekmesi (gözlenen profil — doğrulanmamış)
+    {
+        // Compilation Types: ölçülmüş kanıt (ct-etiketli SDK işaretleri ∪
+        // tohum dispatch siteleri). Eski kod model açıklamasını sabit basıyordu.
+        std::set<std::string> ct_kanit;
+        for (const auto& s : r.sdk_isaretleri)
+            if (s.statu == "statik-bulundu" && !s.ct.empty())
+                ct_kanit.insert(s.ct);
+        if (th.site_sayisi > 0) ct_kanit.insert("virtualization");
+        std::string deger, kanit;
+        if (!ct_kanit.empty()) {
+            std::string liste;
+            for (const auto& c : ct_kanit)
+                liste += (liste.empty() ? "" : ", ") + c;
+            deger = liste;
+            kanit = std::to_string(th.site_sayisi) +
+                    " VM dispatch sitesi (tohum) + statik SDK ct işaretleri";
+        } else {
+            deger = "Kanıt yok";
+            kanit = "ct-etiketli SDK işareti ve VM dispatch sitesi bulunamadı "
+                    "(model: Virtualization/Mutation/Ultra — intel.cc:18436-53)";
+        }
+        menu_ekle("Functions", "Compilation Types", deger, kanit);
+    }
+
+    // ── 3.8+ VM sekmesi (gözlenen profil — doğrulanmamış) ────────────────────
     menu_ekle("Virtual Machine", "Version / Instances / Complexity",
-              "Default|Compact · 1-10 · 0-100%",
-              "vmp-3.8-plus-observed profili — kullanıcı gözlemi, fixture "
-              "kanıtı YOK (kaynak_harita.profil_38_gozeleme)");
+              th.site_sayisi > 0
+                  ? std::to_string(th.site_sayisi) + " dispatch sitesi (ölçüm)"
+                  : "Kanıt yok",
+              "ölçüm: tohum dispatch-site sayımı · 3.8+ parametreleri "
+              "(Default|Compact · 1-10 · 0-100%) kullanıcı gözlemi — fixture "
+              "kanıtı YOK (kaynak_harita.profil_38_gozeleme, unverified)");
 
     // ── özet ────────────────────────────────────────────────────────────────
     r.ozet_satirlari.push_back(

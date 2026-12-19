@@ -104,15 +104,19 @@ BoruSonuc boru_hatti(const std::string& girdi_yolu, const Asamalar& asamalar,
                                   (t.S5_32bit_dll ? "✓" : "✗");
             s.ozet_satirlari.push_back("  imzalar: " + imzalar);
             if (!t.packed_mi()) {
-                s.hata = true;
-                s.hata_asama = "tespit-kapısı";
-                s.hata_neden =
-                    "unpack boru hattı yalnız PACKED dosyada devam eder "
-                    "(teshis: " + t.teshis + ")";
-                return s;
+                // Faz-0 düzeltmesi: 'Pack=No' ile derlenmiş (Virtualization/
+                // Mutation/Ultra/anti-analiz içeren ama sıkıştırılmamış) VMP
+                // hedefleri kapıda REDDEDİLMEZ — paketsiz analiz modunda devam.
+                // LZMA/bölüm/OEP/import açma aşamaları anlamsızdır (akış yok);
+                // tohum/strings/koruma analizleri tam çalışır.
+                s.paketsiz_mod = true;
+                s.ozet_satirlari.push_back(
+                    "  NOT: girdi PACKED değil — paketsiz analiz modu "
+                    "(LZMA/bölüm/OEP/import açma atlanır; tohum/strings "
+                    "analizleri devam eder)");
             }
         }
-        if (asamalar.lzma) {
+        if (asamalar.lzma && !s.paketsiz_mod) {
             LzmaDetay detay;
             akislar = lzma_asamasi(pe, kb, detay);
             s.lzma_akis_sayisi = int(akislar.size());
@@ -354,7 +358,8 @@ BoruSonuc boru_hatti(const std::string& girdi_yolu, const Asamalar& asamalar,
             s.ozet_satirlari.push_back(
                 "[STRINGS] " + std::to_string(r.tablo_sayisi) + " tablo · " +
                 std::to_string(r.segment_sayisi) + " segment · bilinen %" +
-                std::to_string(int(r.bilinen_oran * 10) / 10.0) + " (V488 modeli)");
+                std::to_string(int(r.bilinen_oran * 10) / 10.0) +
+                " (V488 modeli) · " + r.bolge_notu);
         }
     } catch (const HataRaporu& e) {
         s.hata = true;

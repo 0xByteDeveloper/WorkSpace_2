@@ -22,6 +22,7 @@
 #include "vmp/unpack/integrity.hpp"
 #include "vmp/unpack/loader_meta.hpp"
 #include "vmp/unpack/lzma.hpp"
+#include "vmp/unpack/string_sifre.hpp"
 #include "vmp/vm/devirt.hpp"
 #include "vmp/vm/tohum.hpp"
 #include "vmp/vm/x86mini.hpp"
@@ -631,8 +632,23 @@ static void test_anti_analiz(const std::string& kok, const KB& kb) {
             KONTROL(cpuid_ozgun && cpuid_ozgun->adet == 3,
                     "MOB decoded-özgün .text: 3 CPUID (kampanya 2 sabit-site "
                     "ile uyumlu — V523/V524)");
-            KONTROL(dr_ozgun && dr_ozgun->adet == 2,
-                    "MOB decoded-özgün .text: 2 DR erişimi");
+            KONTROL(dr_ozgun && dr_ozgun->adet == 1,
+                    "MOB decoded-özgün .text: 1 DR erişimi (0F21+0F23 — Faz-0 "
+                    "opcode düzeltmesi: eski '2' sayımından 1'i 0F20=CRx idi)");
+            {
+                // Faz-0 opcode düzeltmesi: 0F 20/0F 22 = CRx (DRx değil) —
+                // ayrı yan-kanıt ailesi olarak raporlanmalı.
+                const AntiBulgu* crx = nullptr;
+                for (const auto& b : r.bulgular)
+                    if (b.dst_rva == 0x1000 && b.katman == "decoded-özgün" &&
+                        b.yontem_ailesi.find("Control-register") !=
+                            std::string::npos)
+                        crx = &b;
+                KONTROL(crx && crx->adet == 2 && crx->kategori ==
+                             "anti-analiz-yan-kanıt",
+                        "MOB decoded-özgün .text: 2 CRx erişimi ayrı ailede "
+                        "(yan-kanıt — DRx ile karıştırılmaz)");
+            }
             KONTROL(cpuid_vm && cpuid_vm->adet >= 100 &&
                         cpuid_vm->guven == "low",
                     "MOB VM-akışı: yüksek sayım DÜŞÜK güven etiketiyle "
@@ -823,6 +839,111 @@ static void entegrasyon(const std::string& kok, const KB& kb) {
     }
 }
 
+// ── 13) FAZ-0 sentinelleri — sıfır-sahte-çıktı + opcode + bölge + kapı ──────
+static void test_faz0_sentinelleri(const std::string& kok, const KB& kb) {
+    printf("[faz0-sentinel]\n");
+    // a) TEMİZ PE: menüde sahte pozitif YOK — Debugger/VM 'Kanıt yok' olmalı
+    //    (eski kod bu satırları her dosyada '(profil)' etiketiyle basıyordu)
+    {
+        Bytes pe_b = sentetik_pe_uret(0x800, 0x1000, {});
+        PE32 pe(pe_b);
+        KorumaRapor r = koruma_analizi(pe, kb);
+        const MenuSatiri *dbg = nullptr, *vm = nullptr, *sd = nullptr;
+        for (const auto& m : r.menu) {
+            if (m.anahtar == "Debugger") dbg = &m;
+            if (m.anahtar == "Virtualization Tools") vm = &m;
+            if (m.anahtar == "Strip Debug Information") sd = &m;
+        }
+        KONTROL(dbg && dbg->deger == "Kanıt yok",
+                "temiz PE: Debugger='Kanıt yok' — sahte '(profil)' yok");
+        KONTROL(vm && vm->deger == "Kanıt yok",
+                "temiz PE: Virtualization Tools='Kanıt yok'");
+        KONTROL(sd && sd->deger == "Dizin yok",
+                "temiz PE: Strip Debug = DataDirectory[6] gerçek ölçüm");
+        for (const auto& m : r.menu)
+            KONTROL(m.deger.find("(profil)") == std::string::npos,
+                    std::string("menü satırı sahte-profil içermez: ") +
+                        m.sekme + "/" + m.anahtar);
+    }
+    // b) x86 opcode semantiği: 0F 21/0F 23 = DRx · 0F 20/0F 22 = CRx (ayrı aile)
+    {
+        Bytes pe_b = sentetik_pe_uret(0x1000, 0x1000, {});
+        uint8_t dr_oku[] = {0x0f, 0x21, 0xd8};  // mov ebx, dr3
+        uint8_t dr_yaz[] = {0x0f, 0x23, 0xd8};  // mov dr3, ebx
+        uint8_t cr_oku[] = {0x0f, 0x20, 0xc0};  // mov eax, cr0 (DRx DEĞİL)
+        memcpy(pe_b.data() + 0x500, dr_oku, 3);
+        memcpy(pe_b.data() + 0x600, dr_yaz, 3);
+        memcpy(pe_b.data() + 0x700, cr_oku, 3);
+        PE32 pe(pe_b);
+        AntiAnalizRapor r = anti_analiz(pe, kb);
+        const AntiBulgu *dr = nullptr, *crx = nullptr;
+        for (const auto& b : r.bulgular) {
+            if (b.yontem_ailesi.find("Debug-register") != std::string::npos)
+                dr = &b;
+            if (b.yontem_ailesi.find("Control-register") != std::string::npos)
+                crx = &b;
+        }
+        KONTROL(dr && dr->adet == 2,
+                "opcode: 0F21+0F23 → DR ailesi 2 (eski kod 0F20'yi DR sanıyordu)");
+        KONTROL(crx && crx->adet == 1 &&
+                    crx->kategori == "anti-analiz-yan-kanıt",
+                "opcode: 0F20 → CRx yan-kanıt ailesi 1 (DRx sayılmaz)");
+    }
+    // c) string_sifre bölge parametresi: coz_va artık ÇAĞIRILANIN bölgesini okur
+    //    (eski kod Singularity'ye sabit 'DataBolge varsayilan' kullanıyordu)
+    {
+        DataBolge b;
+        b.va = 0x20000000;
+        b.ham = 0x1000;
+        b.boyut = 0x1000;
+        b.bulundu = true;
+        Bytes dll(0x2000, 0);
+        const char* metin = "%s, .0fpx";  // tamamı S_KANITLI'da olan karakterler
+        const uint8_t CYCLE_TEST[8] = {0x32, 0x16, 0x14, 0x06,
+                                       0x22, 0x26, 0x34, 0x36};
+        uint32_t va = b.va + 0x40;
+        for (size_t i = 0; metin[i]; ++i) {
+            uint8_t s_kod = 0;
+            for (const auto& [k, ch] : S_KANITLI)
+                if (ch == metin[i]) s_kod = k;
+            uint64_t r = uint64_t(b.ham) + (va + i - b.va);
+            dll[size_t(r)] = s_kod ^ CYCLE_TEST[(va + uint32_t(i)) % 8];
+        }
+        std::string coz = coz_va(dll, b, va, strlen(metin));
+        KONTROL(coz == metin,
+                "string_sifre: bölge parametresi doğru ofsetten çözer");
+        DataBolge yanlis;  // SING varsayılanı — farklı VA→ham eşlemesi
+        std::string coz2 = coz_va(dll, yanlis, va, strlen(metin));
+        KONTROL(coz2 != metin,
+                "string_sifre: yanlış bölge çözümü bozar (parametre gerçek)");
+    }
+    // d) boru hattı kapısı: PACKED OLMAYAN girdi reddedilmez — analiz sürer
+    {
+        Bytes pe_b = sentetik_pe_uret(0x400, 0x2000, {});
+        std::string yol = "/tmp/vmp_faz0_temiz.exe";
+        FILE* fp = fopen(yol.c_str(), "wb");
+        fwrite(pe_b.data(), 1, pe_b.size(), fp);
+        fclose(fp);
+        BoruSonuc s =
+            boru_hatti(yol, Asamalar::hepsi(), kb, "/tmp/vmp_faz0_kum");
+        KONTROL(!s.hata,
+                "paketsiz girdi: hata YOK (eski kod 'tespit-kapısı'nda "
+                "durduruyordu)");
+        KONTROL(s.paketsiz_mod, "paketsiz girdi: paketsiz_mod bayrağı set");
+        bool tohum_satiri = false, strings_satiri = false;
+        for (const auto& satir : s.ozet_satirlari) {
+            if (satir.find("[TOHUM]") != std::string::npos) tohum_satiri = true;
+            if (satir.find("[STRINGS]") != std::string::npos)
+                strings_satiri = true;
+        }
+        KONTROL(tohum_satiri, "paketsiz girdi: tohum aşaması koştu");
+        KONTROL(strings_satiri, "paketsiz girdi: strings aşaması koştu");
+        KONTROL(s.lzma_akis_sayisi == 0,
+                "paketsiz girdi: LZMA akışı 0 (dürüst sayım)");
+    }
+}
+
+
 int main(int argc, char** argv) {
     std::string kok = argc > 1 ? argv[1] : ".";
     printf("vmp-suite test paketi (kök: %s)\n", kok.c_str());
@@ -852,6 +973,7 @@ int main(int argc, char** argv) {
         KONTROL(konumlar.size() == 1 && konumlar[0] == 2, "desen_ara maskeli imza");
         test_koruma(kok, kb);
         test_anti_analiz(kok, kb);
+        test_faz0_sentinelleri(kok, kb);
         entegrasyon(kok, kb);
     } catch (const KBHata& e) {
         KONTROL(false, e.what());

@@ -153,19 +153,41 @@ void katman_tara(std::vector<AntiBulgu>& bulgular, const Bytes& katman_veri,
                    "manager); bulgu=şifresiz durum");
     }
     // ── anti-debug ─────────────────────────────────────────────────────────
+    // x86 opcode doğruluğu (Faz-0 düzeltmesi — Intel SDM Vol.2A Tablo A-4):
+    //   MOV r32, DRx (okuma) = 0F 21 · MOV DRx, r32 (yazma) = 0F 23
+    //   MOV r32, CRx (okuma) = 0F 20 · MOV CRx, r32 (yazma) = 0F 22
+    //   (0F 20/0F 22 kontrol-yazmaçlarıdır — DRx DEĞİLDİR; eski kod 0F 20'yi
+    //    'mov drX, r32' sanıyordu → yanlış etiket + yanlış sayım)
     {
-        auto [n, k] = sayim(katman_veri, 0x0f, 0x21);  // mov r32, drX
-        auto [n2, k2] = sayim(katman_veri, 0x0f, 0x20);  // mov drX, r32
+        auto [n, k] = sayim(katman_veri, 0x0f, 0x21);  // mov r32, drX (okuma)
+        auto [n2, k2] = sayim(katman_veri, 0x0f, 0x23);  // mov drX, r32 (yazma)
         int toplam = n + n2;
         std::vector<uint32_t> kk = k;
         kk.insert(kk.end(), k2.begin(), k2.end());
         bulgu_ekle(bulgular, "anti-debug",
-                   "Debug-register erişimi (mov drX / mov r32,drX)",
+                   "Debug-register erişimi (mov r32,drX=0F21 / mov drX,r32=0F23)",
                    katman.c_str(), dst_rva, toplam, kk, guven,
                    "runtime/core.cc:402-914 — DR kayıt kontrolü",
                    kampanya_dr,
                    vm_akisi ? "VM-akışı: bayt çifti gürültüsü olabilir"
                             : "özgün kod: DR erişimi güçlü göstergedir");
+    }
+    {
+        // Kontrol-yazmaçları ayrı aile — anti-debug kanıtı DEĞİL (yan-kanıt):
+        // ring-0/başlatma kodu ya da packer alışkanlığı göstergesi.
+        auto [n, k] = sayim(katman_veri, 0x0f, 0x20);  // mov r32, crX
+        auto [n2, k2] = sayim(katman_veri, 0x0f, 0x22);  // mov crX, r32
+        int toplam = n + n2;
+        std::vector<uint32_t> kk = k;
+        kk.insert(kk.end(), k2.begin(), k2.end());
+        bulgu_ekle(bulgular, "anti-analiz-yan-kanıt",
+                   "Control-register erişimi (mov r32,crX=0F20 / mov crX,r32=0F22)",
+                   katman.c_str(), dst_rva, toplam, kk, "low",
+                   "x86 SDM: CR0-CR7 erişimi (0F 20/0F 22) — DRx komutları "
+                   "0F 21/0F 23'ten FARKLI",
+                   "",
+                   "CRx erişimi ring-0/başlatma göstergesi — tek başına "
+                   "anti-debug kanıtı DEĞİL (ayrı kategori)");
     }
     {
         auto [n, k] = sayim(katman_veri, 0x0f, 0x31);  // RDTSC
@@ -265,6 +287,10 @@ AntiAnalizRapor anti_analiz(const PE32& pe, const KB& kb) {
     r.ozet_satirlari.push_back(
         "disiplin: statik bulgu ≠ runtime tetik — tetik kanıtı yalnız "
         "livestep/kalkan koşularında (V493/V529 kanıt modeli)");
+    r.ozet_satirlari.push_back(
+        "sınır: ham bayt taraması talimat sınırı sökmez — operand/veri "
+        "içindeki önekler yanlış-pozitif olabilir (güven etiketleri bunu "
+        "yansıtır; tam çözüm = disassembler katmanı, Faz-1)");
     return r;
 }
 

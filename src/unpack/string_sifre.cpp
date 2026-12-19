@@ -20,27 +20,29 @@ const std::map<uint8_t, char> S_ADAY = {
 static const uint8_t CYCLE[8] = {0x32, 0x16, 0x14, 0x06, 0x22, 0x26, 0x34, 0x36};
 
 DataBolge data_bolge_bul(const PE32& pe) {
-    DataBolge b;
+    DataBolge b;  // ölçülmüş varsayılan (SING) — bulundu=false ile dürüst işaretli
     for (const auto& bol : pe.bolumler) {
         if (bol.ad == ".data" && bol.rsz > 0) {
             b.va = bol.va;
             b.ham = bol.ham;
             b.boyut = bol.rsz;
+            b.bulundu = true;
             return b;
         }
     }
-    return b;  // ölçülmüş varsayılan (SING)
+    return b;  // bulunamadı — SING ölçüm varsayılanı (bulundu=false)
 }
 
-std::string coz_va(const Bytes& dll, uint32_t va, size_t uzunluk,
-                   bool aday_ekle) {
+std::string coz_va(const Bytes& dll, const DataBolge& bolge, uint32_t va,
+                   size_t uzunluk, bool aday_ekle) {
     std::map<uint8_t, char> S = S_KANITLI;
     if (aday_ekle)
         for (const auto& [k, v] : S_ADAY) S.emplace(k, v);
-    DataBolge varsayilan;
     std::string out;
     for (size_t i = 0; i < uzunluk; ++i) {
-        uint64_t r = uint64_t(varsayilan.ham) + (uint64_t(va) + i - varsayilan.va);
+        // Faz-0 düzeltmesi: VA→ham eşlemesi ÇAĞIRILANIN verdiği bölgeden —
+        // eski kod Singularity'ye sabit 'varsayılan' kullanıyordu.
+        uint64_t r = uint64_t(bolge.ham) + (uint64_t(va) + i - bolge.va);
         if (r >= dll.size()) break;
         uint8_t sv = dll[size_t(r)] ^ CYCLE[(va + uint32_t(i)) % 8];
         auto it = S.find(sv);
@@ -49,16 +51,14 @@ std::string coz_va(const Bytes& dll, uint32_t va, size_t uzunluk,
     return out;
 }
 
-std::vector<std::pair<uint32_t, size_t>> segmentlere_bol(const Bytes& dll,
-                                                          uint32_t va_bas,
-                                                          uint32_t va_son,
-                                                          size_t min_uzunluk) {
+std::vector<std::pair<uint32_t, size_t>> segmentlere_bol(
+    const Bytes& dll, const DataBolge& bolge, uint32_t va_bas, uint32_t va_son,
+    size_t min_uzunluk) {
     std::vector<std::pair<uint32_t, size_t>> sonuc;
-    DataBolge varsayilan;
     std::optional<uint32_t> bas;
     uint32_t son_nullsuz = va_bas;
     for (uint32_t va = va_bas; va < va_son; ++va) {
-        uint64_t r = uint64_t(varsayilan.ham) + (va - varsayilan.va);
+        uint64_t r = uint64_t(bolge.ham) + (va - bolge.va);  // bölge parametresi
         if (r >= dll.size()) break;
         uint8_t sv = dll[size_t(r)] ^ CYCLE[va % 8];
         if (sv != 0) {
@@ -78,8 +78,13 @@ std::vector<std::pair<uint32_t, size_t>> segmentlere_bol(const Bytes& dll,
 std::vector<std::map<std::string, uint64_t>> tablolari_bul(const Bytes& dll,
                                                             const DataBolge& bolge) {
     std::vector<std::map<std::string, uint64_t>> tablolar;
+    // Faz-0 düzeltmesi (gizli OOB): bölge dosya sınırının dışındaysa
+    // (ör. .data yok → SING varsayılan ham=0xaade00 küçük dosyada) dürüstçe
+    // boş dön — 'dll.size() - bolge.ham' underflow'u SEGV üretiyordu.
+    if (bolge.ham >= dll.size() || bolge.boyut == 0) return tablolar;
     const uint8_t* dd = dll.data() + bolge.ham;
     size_t dd_uz = std::min<size_t>(bolge.boyut, dll.size() - bolge.ham);
+    if (dd_uz < 8) return tablolar;
     size_t i = 0;
     while (i + 8 < dd_uz) {
         if (dd[i] == 0x01 && dd[i + 2] == 0x00 && dd[i + 1] >= 0x40) {
@@ -128,6 +133,12 @@ std::vector<std::map<std::string, uint64_t>> tablolari_bul(const Bytes& dll,
 StringCozumRapor tumunu_coz(const Bytes& dll, const DataBolge& bolge,
                             bool aday_ekle) {
     StringCozumRapor rapor;
+    rapor.varsayilan_bolge = !bolge.bulundu;
+    rapor.bolge_notu =
+        std::string(bolge.bulundu ? "[.data PE'den] "
+                                  : "[.data YOK — SING ölçüm varsayılanı] ") +
+        "va=" + hex0x(bolge.va) + " ham=" + hex0x(bolge.ham) +
+        " boyut=" + hex0x(bolge.boyut);
     auto tablolar = tablolari_bul(dll, bolge);
     rapor.tablo_sayisi = int(tablolar.size());
     long bilinen = 0, toplam = 0;
@@ -135,9 +146,10 @@ StringCozumRapor tumunu_coz(const Bytes& dll, const DataBolge& bolge,
         uint32_t pool_va = uint32_t(t.at("pool_va"));
         uint64_t son = t.at("son_ofset");
         // slot sınırları: 0..son (Python'daki sinir listesi)
-        auto segmentler = segmentlere_bol(dll, pool_va, pool_va + uint32_t(son) + 16, 3);
+        auto segmentler = segmentlere_bol(dll, bolge, pool_va,
+                                         pool_va + uint32_t(son) + 16, 3);
         for (const auto& [sva, uz] : segmentler) {
-            std::string metin = coz_va(dll, sva, uz, aday_ekle);
+            std::string metin = coz_va(dll, bolge, sva, uz, aday_ekle);
             for (char c : metin) {
                 ++toplam;
                 if (c != '~') ++bilinen;  // '~' dışındakiler = kanıtlı-S ile bilinen

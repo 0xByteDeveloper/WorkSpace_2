@@ -93,11 +93,17 @@ add_executable(vmp_tool ${VMP_SRC}/app/main.cpp)
 target_link_libraries(vmp_tool PRIVATE vmp_core vmp_emulator)
 
 # ── test paketi ──────────────────────────────────────────────────────────────
+# tests/ dizini yoksa ya da boşsa vmp_tests hedefi ATLANIR — vmp_tool derlemesi
+# asla kırılmaz (Faz-0 düzeltmesi: boş GLOB kaynağı add_executable'i patlatıyordu).
 enable_testing()
 file(GLOB VMP_TEST_SRC ${VMP_ROOT}/tests/*.cpp)
-add_executable(vmp_tests ${VMP_TEST_SRC})
-target_link_libraries(vmp_tests PRIVATE vmp_core vmp_emulator)
-add_test(NAME vmp_tests COMMAND vmp_tests ${VMP_ROOT})
+if(VMP_TEST_SRC)
+  add_executable(vmp_tests ${VMP_TEST_SRC})
+  target_link_libraries(vmp_tests PRIVATE vmp_core vmp_emulator)
+  add_test(NAME vmp_tests COMMAND vmp_tests ${VMP_ROOT})
+else()
+  message(STATUS "tests/ boş ya da yok — vmp_tests atlandı (vmp_tool derlemesi etkilenmez)")
+endif()
 
 # ── kalkan (yalnız Windows hedefi) ───────────────────────────────────────────
 if(WIN32)

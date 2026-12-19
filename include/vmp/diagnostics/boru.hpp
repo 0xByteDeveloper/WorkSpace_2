@@ -35,6 +35,7 @@ struct BoruSonuc {
     bool hata = false;
     std::string hata_asama;
     std::string hata_neden;
+    bool paketsiz_mod = false;  // Faz-0: PACKED olmayan girdi — analiz devam eder
     // insan-okur özet satırları
     std::vector<std::string> ozet_satirlari;
     // üretilen dosyalar (ad → baytlar; kum havuzuna yazılır)

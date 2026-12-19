@@ -37,6 +37,13 @@ struct LivestepSonuc {
     std::vector<EbxGozlem> ebx_evrimi;   // kararlı değerler (değişim anları)
     bool file_corrupted_erisimi = false; // verdict gözcüsü
     bool nt_raise_harderror = false;     // sessiz intihar gözcüsü
+    // ── Faz-4: TEB/PEB + API shim gözlemleri ──────────────────────────────
+    bool shim_kurulu = false;            // sahte ntdll/kernel32 + API shims
+    std::map<std::string, int> api_cagrilari;   // API adı → çağrı sayısı
+    uint32_t arena_ustu = 0;              // ayrılan bayt (LocalAlloc/VirtualAlloc)
+    uint64_t peb_erisimi = 0;             // PEB okuma sayısı (anti-debug gözlemi)
+    uint64_t peb_being_debugged_okundu = 0;  // PEB+2 (BeingDebugged) okuma
+    std::string shim_notu;
     std::string notlar;
 };
 
@@ -56,6 +63,12 @@ struct LivestepAyar {
     // null-yakını erişimde sayfa aç (shim'siz uzun koşular için; Python
     // emulatu 'rastgele_doldur' disiplininin deterministik karşılığı)
     bool null_sayfa_ac = false;
+    // ── Faz-4: TEB/PEB/GDT + sahte ntdll/kernel32 + API shim katmanı ──────
+    // kozvm_x32_kesif.py mimarisi (sentetik — wine DLL dosyası GEREKMEZ):
+    // TEB@0x7ffdf000 · PEB@0x7ffdb000 · FS_BASE→TEB · sahte modüller +
+    // export dizini + ~25 API shim (LocalAlloc/VirtualAlloc/IsDebuggerPresent/
+    // NtQueryInformationProcess/GetSystemFirmwareTable/...) · arena@0x61000000
+    bool shim_kur = true;
 };
 
 /// Bellek görüntüsü kur: PE bölümleri + decode akışları + yığın.
@@ -83,6 +96,13 @@ class LivestepMotor {
 
    private:
     Impl* impl_ = nullptr;
+
+public:
+    /// Faz-4: TEB/PEB + sahte modüller + API shim kurulumu (gorsel_kur).
+    void shim_katmani_kur(const PE32& pe);
+    /// Faz-4: shim API çağrısı — argümanları yığıttan okur, EAX'ı belirler.
+    /// (hook geri-çağrısından erişilir — public)
+    void shim_cagrisi(uint32_t adres);
 };
 
 /// Unicorn bağlı mı?

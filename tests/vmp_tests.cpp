@@ -19,6 +19,7 @@
 #include "vmp/core/kb.hpp"
 #include "vmp/core/miniyaml.hpp"
 #include "vmp/diagnostics/boru.hpp"
+#include "vmp/emulator/livestep.hpp"
 #include "vmp/pe/pe32.hpp"
 #include "vmp/unpack/bolum.hpp"
 #include "vmp/unpack/import.hpp"
@@ -1481,6 +1482,54 @@ static void test_faz3(const std::string& kok, const KB& kb) {
     }
 }
 
+// ── 17) FAZ-4 — livestep TEB/PEB + API shim katmanı ───────────────────────
+static void test_faz4_livestep() {
+    printf("[faz4-livestep-shim]\n");
+    if (!livestep_kullanilabilir()) {
+        printf("  SKIP: unicorn yok — livestep testi atlandı\n");
+        return;
+    }
+    // sentetik PE + .text kodu:
+    //   mov eax, fs:[0x30]      → PEB (TEB üzerinden)
+    //   movzx eax, byte [eax+2] → BeingDebugged (0 olmalı)
+    //   push 0x100; push 0; call LocalAlloc-stub → arena
+    //   jmp $                   → bütçe durdurur
+    Bytes pe_b = sentetik_pe_uret(0x200, 0x1000, {});
+    uint8_t* t = pe_b.data() + 0x400;
+    size_t o = 0;
+    auto yaz = [&](std::initializer_list<uint8_t> d) {
+        for (uint8_t b : d) t[o++] = b;
+    };
+    yaz({0x64, 0xA1, 0x30, 0x00, 0x00, 0x00});   // mov eax, fs:[0x30]
+    yaz({0x0F, 0xB6, 0x40, 0x02});               // movzx eax, byte [eax+2]
+    yaz({0x68, 0x00, 0x01, 0x00, 0x00});         // push 0x100 (uBytes)
+    yaz({0x6A, 0x00});                           // push 0 (uFlags)
+    yaz({0xB8, 0x00, 0x10, 0x80, 0x7C});         // mov eax, 0x7C801000
+    yaz({0xFF, 0xD0});                           // call eax (LocalAlloc stub)
+    yaz({0xEB, 0xFE});                           // jmp $ (bütçe durdurur)
+    PE32 pe(pe_b);
+    LivestepMotor motor;
+    KONTROL(motor.gorsel_kur(pe, {}),
+            "livestep: bellek görüntüsü kuruldu");
+    LivestepAyar ayar;
+    ayar.giris_rva = 0x1000;  // .text başı
+    ayar.talimat_butcesi = 200;
+    LivestepSonuc s = motor.kos(ayar);
+    KONTROL(s.kullanilabilir && s.talimat_sayisi > 5,
+            "livestep: koşu gerçekleşti");
+    KONTROL(s.shim_kurulu,
+            "Faz-4: shim katmanı kurulu (TEB/PEB + sahte ntdll/kernel32)");
+    KONTROL(s.peb_being_debugged_okundu >= 1,
+            "Faz-4: PEB.BeingDebugged okuması GÖZLEMLENDİ (fs:[0x30] yolu)");
+    KONTROL(s.api_cagrilari.count("LocalAlloc") &&
+                s.api_cagrilari.at("LocalAlloc") == 1,
+            "Faz-4: LocalAlloc shim çağrısı yakalandı");
+    KONTROL(s.arena_ustu >= 0x100,
+            "Faz-4: LocalAlloc arena ayırması yapıldı (LPTR sıfırlı)");
+    KONTROL(!s.nt_raise_harderror,
+            "Faz-4: NtRaiseHardError tetiklenmedi (gözcü temiz)");
+}
+
 int main(int argc, char** argv) {
     std::string kok = argc > 1 ? argv[1] : ".";
     printf("vmp-suite test paketi (kök: %s)\n", kok.c_str());
@@ -1515,6 +1564,7 @@ int main(int argc, char** argv) {
         test_emulatu();
         test_faz2(kok, kb);
         test_faz3(kok, kb);
+        test_faz4_livestep();
         entegrasyon(kok, kb);
     } catch (const KBHata& e) {
         KONTROL(false, e.what());

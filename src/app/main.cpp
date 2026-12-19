@@ -4,6 +4,7 @@
 #include <string>
 
 #include "vmp/analysis/surum.hpp"
+#include "vmp/analysis/anti_analiz.hpp"
 #include "vmp/analysis/koruma.hpp"
 #include "vmp/analysis/tespit.hpp"
 #include "vmp/core/hexutil.hpp"
@@ -30,6 +31,7 @@ static void yardim() {
     printf("  vmp_tool info <dosya>                   PE + teşhis + bütünlük özeti\n");
     printf("  vmp_tool loader-meta <dosya>             G1: loader şema tabloları (kaynak profili)\n");
     printf("  vmp_tool koruma <dosya>                  G5-G7: mesaj/SDK/koruma-türü + menü görünümü\n");
+    printf("  vmp_tool anti-analiz <dosya>             G3-G4: katmanlı anti-VM/anti-debug (decoded LZMA)\n");
     printf("  vmp_tool selftest                       yerleşik test paketi\n");
     printf("  vmp_tool livestep-durum                 unicorn motoru durumu\n");
 }
@@ -299,6 +301,41 @@ static int komut_koruma(const std::string& dosya) {
     }
 }
 
+
+static int komut_anti_analiz(const std::string& dosya) {
+    auto veri = vmp::dosya_oku(dosya);
+    if (!veri) {
+        fprintf(stderr, "hata: dosya okunamadı\n");
+        return 2;
+    }
+    try {
+        vmp::PE32 pe(*veri);
+        vmp::KB kb = vmp::KB::yukle("knowledge");
+        auto r = vmp::anti_analiz(pe, kb);
+        printf("anti-analiz — katmanlı anti-VM/anti-debug (kaynak: core.cc:264-914)\n");
+        printf("teşhis: %s · LZMA akışı: %d\n\n", r.teshis.c_str(), r.lzma_akis);
+        for (const auto& b : r.bulgular) {
+            printf("  [%s] %s\n", b.kategori.c_str(), b.yontem_ailesi.c_str());
+            printf("      katman=%s dst=%s adet=%d güven=%s\n", b.katman.c_str(),
+                   vmp::hex0x(b.dst_rva).c_str(), b.adet, b.guven.c_str());
+            if (!b.kaynak.empty()) printf("      kaynak: %s\n", b.kaynak.c_str());
+            if (!b.kampanya.empty()) printf("      kampanya: %s\n", b.kampanya.c_str());
+            if (!b.konumlar.empty()) {
+                printf("      konumlar:");
+                for (uint32_t k : b.konumlar) printf(" %s", vmp::hex0x(k).c_str());
+                printf("\n");
+            }
+            if (!b.notlar.empty()) printf("      not: %s\n", b.notlar.c_str());
+        }
+        printf("\n");
+        for (const auto& s : r.ozet_satirlari) printf("%s\n", s.c_str());
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "hata: %s\n", e.what());
+        return 1;
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         yardim();
@@ -309,6 +346,13 @@ int main(int argc, char** argv) {
     if (komut == "matris") return komut_matris(argc, argv);
     if (komut == "kozcrc") return komut_kozcrc(argc, argv);
     if (komut == "delta-k") return komut_delta_k();
+    if (komut == "anti-analiz") {
+        if (argc < 3) {
+            fprintf(stderr, "hata: dosya verilmedi\n");
+            return 2;
+        }
+        return komut_anti_analiz(argv[2]);
+    }
     if (komut == "koruma") {
         if (argc < 3) {
             fprintf(stderr, "hata: dosya verilmedi\n");

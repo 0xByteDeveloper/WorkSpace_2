@@ -9,6 +9,7 @@
 #include <lzma.h>
 
 #include "vmp/analysis/surum.hpp"
+#include "vmp/analysis/anti_analiz.hpp"
 #include "vmp/analysis/koruma.hpp"
 #include "vmp/analysis/tespit.hpp"
 #include "vmp/core/hexutil.hpp"
@@ -571,6 +572,79 @@ static void test_koruma(const std::string& kok, const KB& kb) {
     }
 }
 
+
+// ── 12) anti_analiz (G3+G4) — katmanlı anti-VM/anti-debug ──────────────────
+static void test_anti_analiz(const std::string& kok, const KB& kb) {
+    printf("[anti-analiz]\n");
+    // a) sentetik paketsiz PE: .text içinde CPUID (0F A2) + mov dr (0F 21)
+    {
+        Bytes pe_b = sentetik_pe_uret(0x1000, 0x1000, {});
+        // .text ham 0x400+: deseni göm
+        uint8_t cpuid_d[] = {0x0f, 0xa2};
+        uint8_t dr_d[] = {0x0f, 0x21, 0xd8};  // mov ebx, dr7
+        memcpy(pe_b.data() + 0x500, cpuid_d, 2);
+        memcpy(pe_b.data() + 0x600, dr_d, 3);
+        memcpy(pe_b.data() + 0x700, cpuid_d, 2);
+        PE32 pe(pe_b);
+        AntiAnalizRapor r = anti_analiz(pe, kb);
+        KONTROL(!r.paketli, "sentetik: paketsiz teşhis");
+        const AntiBulgu* cpuid = nullptr;
+        const AntiBulgu* dr = nullptr;
+        for (const auto& b : r.bulgular) {
+            if (b.yontem_ailesi.find("CPUID") != std::string::npos)
+                cpuid = &b;
+            if (b.yontem_ailesi.find("Debug-register") != std::string::npos)
+                dr = &b;
+        }
+        KONTROL(cpuid && cpuid->adet == 2 && cpuid->katman == "raw-özgün",
+                "sentetik: CPUID 2 adet raw-özgün katmanda");
+        KONTROL(dr && dr->adet == 1, "sentetik: mov drX 1 adet");
+        bool vmxh_yok = true;
+        for (const auto& b : r.bulgular)
+            if (b.yontem_ailesi.find("VMXh") != std::string::npos) vmxh_yok = false;
+        KONTROL(vmxh_yok, "sentetik: VMXh sabiti yok — bulgu üretilmedi (0 sayım)");
+    }
+    // b) MOB gerçek fixture: decoded katman (ölçülmüş gerçeklik)
+    {
+        std::string yol = kok + "/tests/fixtures/metin2-mobware-v3.dll";
+        namespace fs = std::filesystem;
+        if (fs::exists(yol)) {
+            auto v = dosya_oku(yol);
+            PE32 pe(*v);
+            AntiAnalizRapor r = anti_analiz(pe, kb);
+            KONTROL(r.paketli && r.lzma_akis == 4,
+                    "MOB: paketli + 4 LZMA akışı (katmanlı çözüm)");
+            const AntiBulgu* cpuid_ozgun = nullptr;
+            const AntiBulgu* cpuid_vm = nullptr;
+            const AntiBulgu* dr_ozgun = nullptr;
+            for (const auto& b : r.bulgular) {
+                if (b.dst_rva == 0x1000 && b.katman == "decoded-özgün") {
+                    if (b.yontem_ailesi.find("CPUID") != std::string::npos)
+                        cpuid_ozgun = &b;
+                    if (b.yontem_ailesi.find("Debug-register") != std::string::npos)
+                        dr_ozgun = &b;
+                }
+                if (b.katman == "decoded-vm-akışı" &&
+                    b.yontem_ailesi.find("CPUID") != std::string::npos)
+                    cpuid_vm = &b;
+            }
+            KONTROL(cpuid_ozgun && cpuid_ozgun->adet == 3,
+                    "MOB decoded-özgün .text: 3 CPUID (kampanya 2 sabit-site "
+                    "ile uyumlu — V523/V524)");
+            KONTROL(dr_ozgun && dr_ozgun->adet == 2,
+                    "MOB decoded-özgün .text: 2 DR erişimi");
+            KONTROL(cpuid_vm && cpuid_vm->adet >= 100 &&
+                        cpuid_vm->guven == "low",
+                    "MOB VM-akışı: yüksek sayım DÜŞÜK güven etiketiyle "
+                    "(gürültü dürüst işaretlendi)");
+            bool disiplin = false;
+            for (const auto& s : r.ozet_satirlari)
+                if (s.find("statik bulgu") != std::string::npos) disiplin = true;
+            KONTROL(disiplin, "disiplin satırı: statik bulgu ≠ runtime tetik");
+        }
+    }
+}
+
 // ── entegrasyon: gerçek fixture'lar ────────────────────────────────────────
 static void entegrasyon(const std::string& kok, const KB& kb) {
     namespace fs = std::filesystem;
@@ -777,6 +851,7 @@ int main(int argc, char** argv) {
         auto konumlar = kb.desen_ara(metin, "55 8b ec 83 ?? 0c 01 75");
         KONTROL(konumlar.size() == 1 && konumlar[0] == 2, "desen_ara maskeli imza");
         test_koruma(kok, kb);
+        test_anti_analiz(kok, kb);
         entegrasyon(kok, kb);
     } catch (const KBHata& e) {
         KONTROL(false, e.what());

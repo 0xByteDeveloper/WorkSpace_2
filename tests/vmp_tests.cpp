@@ -9,6 +9,7 @@
 #include <lzma.h>
 
 #include "vmp/analysis/surum.hpp"
+#include "vmp/analysis/koruma.hpp"
 #include "vmp/analysis/tespit.hpp"
 #include "vmp/core/hexutil.hpp"
 #include "vmp/core/kb.hpp"
@@ -479,6 +480,97 @@ static void test_loader_meta() {
     }
 }
 
+// ── 11) koruma (G5+G6+G7) — KB gerektirir, main'de KB'den sonra çağrılır ──
+static void test_koruma(const std::string& kok, const KB& kb) {
+    printf("[koruma]\n");
+    // a) sentetik: ANSI mesaj + UTF-16 mesaj + SDK adları gömülü dosya
+    {
+        Bytes pe_b = sentetik_pe_uret(0x1000, 0x1000, {});
+        // .text ham bölgesine (0x400+) göm
+        std::string cor = "File corrupted! This program has been manipulated and maybe";
+        std::string vm = "Sorry, this application cannot run under a Virtual Machine.";
+        std::string sdk1 = "VMProtectBeginUltra";
+        std::string sdk2 = "VMProtectUltraLockByKey";  // bilinmeyen ad — bulunMAZ
+        size_t o = 0x600;
+        memcpy(pe_b.data() + o, cor.data(), cor.size());
+        o += cor.size() + 2;
+        Bytes vm16;
+        for (char c : vm) { vm16.push_back(uint8_t(c)); vm16.push_back(0); }
+        memcpy(pe_b.data() + o, vm16.data(), vm16.size());
+        o += vm16.size() + 2;
+        memcpy(pe_b.data() + o, sdk1.data(), sdk1.size());
+        o += sdk1.size() + 2;
+        // sdk2 kasıtlı olarak GÖMÜLMÜYOR (negatif)
+        PE32 pe(pe_b);
+        KorumaRapor r = koruma_analizi(pe, kb);
+        KONTROL(r.mesaj_statik == 2, "sentetik: 2 mesaj statik (ANSI+UTF-16)");
+        const MesajBulgu* mvm = nullptr;
+        const MesajBulgu* mcor = nullptr;
+        for (const auto& m : r.mesajlar) {
+            if (m.kimlik == "MESSAGE_VIRTUAL_MACHINE_FOUND") mvm = &m;
+            if (m.kimlik == "MESSAGE_FILE_CORRUPTED") mcor = &m;
+        }
+        KONTROL(mvm && mvm->statu == "statik-bulundu" && mvm->utf16,
+                "VM mesajı UTF-16LE bulundu");
+        KONTROL(mcor && mcor->statu == "statik-bulundu" && !mcor->utf16,
+                "File-corrupted mesajı ANSI bulundu");
+        int sdk_bulunan = 0;
+        const SdkIsaret* ultra = nullptr;
+        for (const auto& s : r.sdk_isaretleri) {
+            if (s.statu == "statik-bulundu") ++sdk_bulunan;
+            if (s.ad == "VMProtectBeginUltra") ultra = &s;
+        }
+        KONTROL(sdk_bulunan == 1, "sentetik: 1 SDK işareti bulundu (negatif: gömülmemiş ad yok)");
+        KONTROL(ultra && ultra->ct == "ultra" && ultra->sinif == "begin_ct",
+                "SDK sınıflandırma: BeginUltra → ct=ultra (files.cc tablosu)");
+        // LockByKey sınıflandırması (gömülmemiş ama sınıflandırma doğrulanır)
+        const SdkIsaret* lock = nullptr;
+        for (const auto& s : r.sdk_isaretleri)
+            if (s.ad == "VMProtectBeginUltraLockByKey") lock = &s;
+        KONTROL(lock && lock->ct == "ultra" && lock->lock_to_key,
+                "SDK sınıflandırma: UltraLockByKey → lock_to_key (ioLockToKey)");
+        KONTROL(r.koruma_turleri.size() == 4,
+                "4 CompilationType (Virtualization/Mutation/Ultra/None)");
+        bool ultra_bilesik = false;
+        for (const auto& t : r.koruma_turleri)
+            if (t.ad == "ctUltra" && t.semantik.find("Mutate") != std::string::npos &&
+                t.semantik.find("CompileToVM") != std::string::npos)
+                ultra_bilesik = true;
+        KONTROL(ultra_bilesik,
+                "Ultra semantiği: Mutate+CompileToVM (intel.cc:18443-18445)");
+        KONTROL(r.menu.size() >= 18, "menü görünümü ≥18 satır (6 sekme)");
+    }
+    // b) gerçek fixture: dürüst sonuç — plaintext YOK (şifreli katman)
+    {
+        std::string yol = kok + "/tests/fixtures/metin2-mobware-v3.dll";
+        namespace fs = std::filesystem;
+        if (fs::exists(yol)) {
+            auto v = dosya_oku(yol);
+            PE32 pe(*v);
+            KorumaRapor r = koruma_analizi(pe, kb);
+            KONTROL(r.mesajlar.size() == 6, "MOB: 6 mesaj sınıfı tarandı");
+            KONTROL(r.mesaj_statik == 0,
+                    "MOB: plaintext mesaj YOK — string_manager şifreli (kaynak-uyumlu)");
+            KONTROL(r.sdk_isaretleri.size() == 14,
+                    "MOB: 14 SDK işaretleyicisi (files.cc tablosu birebir)");
+            bool runtime_kanit_var = false;
+            for (const auto& m : r.mesajlar)
+                if (m.kimlik == "MESSAGE_FILE_CORRUPTED" &&
+                    m.statu == "runtime-kanit")
+                    runtime_kanit_var = true;
+            KONTROL(runtime_kanit_var,
+                    "MOB: File-corrupted runtime kanıtı V493'ten taşındı");
+            bool pack_evet = false;
+            for (const auto& m : r.menu)
+                if (m.sekme == "File" && m.anahtar == "Pack the Output File" &&
+                    m.deger == "Evet")
+                    pack_evet = true;
+            KONTROL(pack_evet,
+                    "MOB menü: Pack=Evet (PACKER_INFO kanıtıyla — G1 zinciri)");
+        }
+    }
+}
+
 // ── entegrasyon: gerçek fixture'lar ────────────────────────────────────────
 static void entegrasyon(const std::string& kok, const KB& kb) {
     namespace fs = std::filesystem;
@@ -684,6 +776,7 @@ int main(int argc, char** argv) {
                        0x01, 0x75, 0x27, 0x90};
         auto konumlar = kb.desen_ara(metin, "55 8b ec 83 ?? 0c 01 75");
         KONTROL(konumlar.size() == 1 && konumlar[0] == 2, "desen_ara maskeli imza");
+        test_koruma(kok, kb);
         entegrasyon(kok, kb);
     } catch (const KBHata& e) {
         KONTROL(false, e.what());

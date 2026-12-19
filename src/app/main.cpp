@@ -4,6 +4,7 @@
 #include <string>
 
 #include "vmp/analysis/surum.hpp"
+#include "vmp/analysis/koruma.hpp"
 #include "vmp/analysis/tespit.hpp"
 #include "vmp/core/hexutil.hpp"
 #include "vmp/core/kb.hpp"
@@ -28,6 +29,7 @@ static void yardim() {
     printf("  vmp_tool delta-k                        Δk bütünlük tablosu (V493)\n");
     printf("  vmp_tool info <dosya>                   PE + teşhis + bütünlük özeti\n");
     printf("  vmp_tool loader-meta <dosya>             G1: loader şema tabloları (kaynak profili)\n");
+    printf("  vmp_tool koruma <dosya>                  G5-G7: mesaj/SDK/koruma-türü + menü görünümü\n");
     printf("  vmp_tool selftest                       yerleşik test paketi\n");
     printf("  vmp_tool livestep-durum                 unicorn motoru durumu\n");
 }
@@ -251,6 +253,52 @@ static int komut_loader_meta(const std::string& dosya) {
     }
 }
 
+
+static int komut_koruma(const std::string& dosya) {
+    auto veri = vmp::dosya_oku(dosya);
+    if (!veri) {
+        fprintf(stderr, "hata: dosya okunamadı\n");
+        return 2;
+    }
+    try {
+        vmp::PE32 pe(*veri);
+        vmp::KB kb = vmp::KB::yukle("knowledge");
+        auto r = vmp::koruma_analizi(pe, kb);
+        printf("koruma analizi — mesaj/SDK/CompilationType + menü görünümü\n");
+        printf("kaynak profil: knowledge/kaynak_harita.yaml (d93ef6fa…)\n\n");
+        printf("[Mesajlar — runtime/common.h:36-55]\n");
+        for (const auto& m : r.mesajlar) {
+            printf("  %-34s %-16s", m.kimlik.c_str(), m.statu.c_str());
+            if (!m.konumlar.empty())
+                printf(" @%s (%s)", vmp::hex0x(m.konumlar[0]).c_str(),
+                       m.utf16 ? "UTF-16LE" : "ANSI");
+            printf("\n");
+        }
+        printf("\n[SDK işaretleyicileri — core/files.cc:634-650]\n");
+        for (const auto& s : r.sdk_isaretleri) {
+            printf("  %-40s %-8s ct=%-14s lock=%d %s\n", s.ad.c_str(),
+                   s.sinif.c_str(), s.ct.empty() ? "-" : s.ct.c_str(),
+                   int(s.lock_to_key), s.statu.c_str());
+        }
+        printf("\n[CompilationType — core/files.h:308-313 + intel.cc:18436]\n");
+        for (const auto& t : r.koruma_turleri)
+            printf("  %-16s %s (%s)\n", t.ad.c_str(), t.semantik.c_str(),
+                   t.kaynak.c_str());
+        printf("\n[Menü görünümü — SSS-Tier §6.2]\n");
+        for (const auto& m : r.menu) {
+            printf("  [%-15s] %-36s = %s\n", m.sekme.c_str(),
+                   m.anahtar.c_str(), m.deger.c_str());
+            printf("      kanıt: %s\n", m.kanit.c_str());
+        }
+        printf("\n");
+        for (const auto& s : r.ozet_satirlari) printf("%s\n", s.c_str());
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "hata: %s\n", e.what());
+        return 1;
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         yardim();
@@ -261,6 +309,13 @@ int main(int argc, char** argv) {
     if (komut == "matris") return komut_matris(argc, argv);
     if (komut == "kozcrc") return komut_kozcrc(argc, argv);
     if (komut == "delta-k") return komut_delta_k();
+    if (komut == "koruma") {
+        if (argc < 3) {
+            fprintf(stderr, "hata: dosya verilmedi\n");
+            return 2;
+        }
+        return komut_koruma(argv[2]);
+    }
     if (komut == "loader-meta") {
         if (argc < 3) {
             fprintf(stderr, "hata: dosya verilmedi\n");

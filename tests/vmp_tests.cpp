@@ -11,7 +11,9 @@
 #include "vmp/analysis/surum.hpp"
 #include "vmp/analysis/anti_analiz.hpp"
 #include "vmp/analysis/koruma.hpp"
+#include "vmp/analysis/layer_engine.hpp"
 #include "vmp/analysis/tespit.hpp"
+#include "vmp/core/disasm.hpp"
 #include "vmp/core/hexutil.hpp"
 #include "vmp/core/kb.hpp"
 #include "vmp/core/miniyaml.hpp"
@@ -617,42 +619,57 @@ static void test_anti_analiz(const std::string& kok, const KB& kb) {
                     "MOB: paketli + 4 LZMA akışı (katmanlı çözüm)");
             const AntiBulgu* cpuid_ozgun = nullptr;
             const AntiBulgu* cpuid_vm = nullptr;
-            const AntiBulgu* dr_ozgun = nullptr;
+            const AntiBulgu* dr_uzgun10b = nullptr;   // .UzA katmanı @0x10b000
+            const AntiBulgu* crx_133 = nullptr;       // @0x133000
+            bool dr_1000_var = false;                 // özgün .text @0x1000
             for (const auto& b : r.bulgular) {
                 if (b.dst_rva == 0x1000 && b.katman == "decoded-özgün") {
                     if (b.yontem_ailesi.find("CPUID") != std::string::npos)
                         cpuid_ozgun = &b;
-                    if (b.yontem_ailesi.find("Debug-register") != std::string::npos)
-                        dr_ozgun = &b;
+                    if (b.yontem_ailesi.find("Debug-register") !=
+                        std::string::npos)
+                        dr_1000_var = true;  // Faz-1: talimat-doğrulamada YOK olmalı
                 }
+                if (b.dst_rva == 0x10b000 && b.katman == "decoded-özgün" &&
+                    b.yontem_ailesi.find("Debug-register") != std::string::npos)
+                    dr_uzgun10b = &b;
+                if (b.dst_rva == 0x133000 && b.katman == "decoded-özgün" &&
+                    b.yontem_ailesi.find("Control-register") !=
+                        std::string::npos)
+                    crx_133 = &b;
                 if (b.katman == "decoded-vm-akışı" &&
                     b.yontem_ailesi.find("CPUID") != std::string::npos)
                     cpuid_vm = &b;
             }
-            KONTROL(cpuid_ozgun && cpuid_ozgun->adet == 3,
-                    "MOB decoded-özgün .text: 3 CPUID (kampanya 2 sabit-site "
-                    "ile uyumlu — V523/V524)");
-            KONTROL(dr_ozgun && dr_ozgun->adet == 1,
-                    "MOB decoded-özgün .text: 1 DR erişimi (0F21+0F23 — Faz-0 "
-                    "opcode düzeltmesi: eski '2' sayımından 1'i 0F20=CRx idi)");
-            {
-                // Faz-0 opcode düzeltmesi: 0F 20/0F 22 = CRx (DRx değil) —
-                // ayrı yan-kanıt ailesi olarak raporlanmalı.
-                const AntiBulgu* crx = nullptr;
-                for (const auto& b : r.bulgular)
-                    if (b.dst_rva == 0x1000 && b.katman == "decoded-özgün" &&
-                        b.yontem_ailesi.find("Control-register") !=
-                            std::string::npos)
-                        crx = &b;
-                KONTROL(crx && crx->adet == 2 && crx->kategori ==
-                             "anti-analiz-yan-kanıt",
-                        "MOB decoded-özgün .text: 2 CRx erişimi ayrı ailede "
-                        "(yan-kanıt — DRx ile karıştırılmaz)");
+            KONTROL(cpuid_ozgun && cpuid_ozgun->adet == 3 &&
+                        (!disasm::hazir() || cpuid_ozgun->guven == "high"),
+                    "MOB decoded-özgün .text: 3 CPUID talimat-doğrulanmış "
+                    "(kampanya 2 sabit-site + 1 — V523/V524)");
+            if (disasm::hazir()) {
+                // Faz-1 talimat-doğrulama: özgün .text'teki 0F21/0F20 bayt
+                // çiftleri operand gürültüsüydü — gerçek talimat YOK.
+                KONTROL(!dr_1000_var,
+                        "MOB özgün .text @0x1000: DR bulgusu YOK (eski bayt-"
+                        "taraması 1 DR + 2 CRx sanıyordu — hepsi operand "
+                        "gürültüsüydü, talimat-doğrulama eledi)");
+                KONTROL(dr_uzgun10b && dr_uzgun10b->adet == 2 &&
+                            dr_uzgun10b->guven == "high",
+                        "MOB .UzA katmanı @0x10b000: 2 DR talimatı "
+                        "(ham-bayt 3 → talimat 2, 1 FP elendi)");
+                KONTROL(crx_133 && crx_133->adet == 3 &&
+                            crx_133->kategori == "anti-analiz-yan-kanıt",
+                        "MOB @0x133000: 3 CRx talimatı ayrı yan-kanıt ailesi");
             }
-            KONTROL(cpuid_vm && cpuid_vm->adet >= 100 &&
-                        cpuid_vm->guven == "low",
-                    "MOB VM-akışı: yüksek sayım DÜŞÜK güven etiketiyle "
-                    "(gürültü dürüst işaretlendi)");
+            if (disasm::hazir()) {
+                KONTROL(cpuid_vm && cpuid_vm->adet == 134 &&
+                            cpuid_vm->guven == "high",
+                        "MOB VM-akışı: 134 CPUID talimatı (ham-bayt 161 → "
+                        "27 operand-yanlış-pozitifi elendi)");
+            } else {
+                KONTROL(cpuid_vm && cpuid_vm->adet >= 100 &&
+                            cpuid_vm->guven == "low",
+                        "MOB VM-akışı (zydis yok): yüksek sayım DÜŞÜK güven");
+            }
             bool disiplin = false;
             for (const auto& s : r.ozet_satirlari)
                 if (s.find("statik bulgu") != std::string::npos) disiplin = true;
@@ -944,6 +961,212 @@ static void test_faz0_sentinelleri(const std::string& kok, const KB& kb) {
 }
 
 
+// ── 14) FAZ-1 — disasm (Zydis) + PE32+ + LayerEngine ────────────────────────
+static void test_faz1(const std::string& kok, const KB& kb) {
+    printf("[faz1-disasm/pe32+/layer-engine]\n");
+    // a) disasm birim: opcode semantiği Zydis'ten
+    if (disasm::hazir()) {
+        {
+            // mov ebx, dr3 (0F 21 D8) → DR erişimi, CR DEĞİL
+            Bytes b = {0x0f, 0x21, 0xd8};
+            auto t = disasm::coz(b, 0x1000);
+            KONTROL(t.size() == 1 && t[0].gecerli && t[0].dr_erisimi &&
+                        !t[0].cr_erisimi,
+                    "zydis: 0F 21 D8 → mov ebx,dr3 (DR ailesi)");
+        }
+        {
+            // mov eax, cr0 (0F 20 C0) → CR erişimi, DR DEĞİL
+            Bytes b = {0x0f, 0x20, 0xc0};
+            auto t = disasm::coz(b, 0x1000);
+            KONTROL(t.size() == 1 && t[0].gecerli && t[0].cr_erisimi &&
+                        !t[0].dr_erisimi,
+                    "zydis: 0F 20 C0 → mov eax,cr0 (CR ailesi — DRx değil)");
+        }
+        {
+            // CPUID (0F A2) → cpuid_mi
+            Bytes b = {0x0f, 0xa2};
+            auto t = disasm::coz(b, 0x1000);
+            KONTROL(t.size() == 1 && t[0].gecerli && t[0].cpuid_mi,
+                    "zydis: 0F A2 → cpuid");
+        }
+        {
+            // jmp rel32 (E9) → hedef hesaplanır
+            Bytes b = {0xe9, 0x10, 0x00, 0x00, 0x00};
+            auto t = disasm::coz(b, 0x1000);
+            KONTROL(t.size() == 1 && t[0].dallanma_mi &&
+                        t[0].hedef_biliniyor && t[0].hedef == 0x1015,
+                    "zydis: jmp rel32 hedef = va+5+0x10");
+        }
+        {
+            // int 2Dh (CD 2D) → int_mi + numara
+            Bytes b = {0xcd, 0x2d};
+            auto t = disasm::coz(b, 0x1000);
+            KONTROL(t.size() == 1 && t[0].int_mi && t[0].int_numarasi == 0x2d,
+                    "zydis: CD 2D → int 0x2D");
+        }
+        // b) OPERAND YANLIŞ-POZİTİF ELEMESİ (rakibin ana eleştirisi):
+        // 'mov eax, 0x0FA2' (B8 A2 0F 00 00) içindeki 0F A2 baytları
+        // bayt-taramasında CPUID sayılır — talimat-doğrulamada SAYILMAZ.
+        {
+            Bytes b = {0xb8, 0xa2, 0x0f, 0x00, 0x00, 0xc3};
+            auto t = disasm::coz(b, 0x1000);
+            int cpuid_adet = 0;
+            for (const auto& x : t)
+                if (x.cpuid_mi) ++cpuid_adet;
+            // ham bayt taraması bu tamponda 1 CPUID görürdü (0F A2 @+1)
+            KONTROL(cpuid_adet == 0 && t.size() == 2 && t[0].metin.size() > 0,
+                    "operand-FP eleme: 'mov eax, 0xFA2' içindeki 0F A2 CPUID "
+                    "SAYILMAZ (bayt-taraması 1 sanıyordu)");
+        }
+        {
+            // entropi: tek-değerli tampon 0, rastgele ~8
+            Bytes duz(1024, 0xAA);
+            Bytes rastgele;
+            uint32_t s = 0x12345678;
+            for (int i = 0; i < 4096; ++i) {
+                s = s * 1664525u + 1013904223u;
+                rastgele.push_back(uint8_t(s >> 24));
+            }
+            KONTROL(disasm::entropi(duz.data(), duz.size()) < 0.01 &&
+                        disasm::entropi(rastgele.data(), rastgele.size()) > 7.5,
+                    "entropi ölçümü (düz≈0, rastgele>7.5)");
+        }
+    } else {
+        printf("  SKIP: zydis derlemeye dahil değil — talimat testleri atlandı\n");
+    }
+    // c) PE32+ (x64) sentetik: reddedilmez, DataDirectory merkezileşir
+    {
+        Bytes f;
+        auto ekle16 = [&](uint16_t v) {
+            uint8_t b[2];
+            memcpy(b, &v, 2);
+            f.insert(f.end(), b, b + 2);
+        };
+        auto ekle32 = [&](uint32_t v) {
+            uint8_t b[4];
+            memcpy(b, &v, 4);
+            f.insert(f.end(), b, b + 4);
+        };
+        f.insert(f.end(), 0x40, 0);
+        f[0] = 'M';
+        f[1] = 'Z';
+        uint32_t e_lfanew = 0x40;
+        memcpy(f.data() + 0x3c, &e_lfanew, 4);
+        f.push_back('P');
+        f.push_back('E');
+        f.push_back(0);
+        f.push_back(0);
+        ekle16(0x8664);  // makine: AMD64
+        ekle16(1);       // 1 bölüm
+        ekle32(0);
+        ekle32(0);
+        ekle32(0);
+        ekle16(0xF0);  // PE32+ opt boyutu
+        ekle16(0x0022);
+        size_t opt = f.size();
+        f.resize(opt + 0xF0, 0);
+        uint16_t sihirli = 0x20B;  // PE32+
+        memcpy(f.data() + opt, &sihirli, 2);
+        uint32_t ep = 0x1000;
+        memcpy(f.data() + opt + 16, &ep, 4);
+        uint64_t base = 0x140000000ULL;  // tipik x64 taban
+        memcpy(f.data() + opt + 24, &base, 8);
+        uint32_t hizalama = 0x200;
+        memcpy(f.data() + opt + 32, &hizalama, 4);
+        // DataDirectory[6] (Debug): rva=0x3000 boy=0x1C → PE32+ opt+112'de
+        uint32_t dd6[2] = {0x3000, 0x1C};
+        memcpy(f.data() + opt + 112 + 6 * 8, dd6, 8);
+        // bölüm tablosu (opt sonrası): .text
+        size_t bt = f.size();
+        f.resize(bt + 40, 0);
+        memcpy(f.data() + bt, ".text", 5);
+        uint32_t vsz = 0x200, va = 0x1000, rsz = 0x200, ham = 0x200;
+        memcpy(f.data() + bt + 8, &vsz, 4);
+        memcpy(f.data() + bt + 12, &va, 4);
+        memcpy(f.data() + bt + 16, &rsz, 4);
+        memcpy(f.data() + bt + 20, &ham, 4);
+        f.resize(0x400, 0xCC);
+        try {
+            PE32 pe(f);
+            KONTROL(pe.x64 && pe.opt_sihirli == 0x20B,
+                    "PE32+ sentetik: x64 kabul (eski kod reddediyordu)");
+            KONTROL(pe.goruntu_tabani64 == 0x140000000ULL,
+                    "PE32+ ImageBase 8-bayt okundu");
+            KONTROL(pe.veri_dizinleri.size() == 16,
+                    "DataDirectory 16 giriş merkezi parse");
+            const VeriDiziniGirdisi* dd = pe.veri_dizini(6);
+            KONTROL(dd && dd->rva == 0x3000 && dd->boyut == 0x1C,
+                    "DataDirectory[6] Debug girişi PE32+ ofsetinden okundu");
+            // x64 talimat çözümü
+            if (disasm::hazir()) {
+                Bytes kod = {0x48, 0x89, 0x5C, 0x24, 0x08};  // mov [rsp+8], rbx
+                auto t = disasm::coz64(kod, 0x140001000ULL);
+                KONTROL(t.size() == 1 && t[0].gecerli && t[0].boyut == 5,
+                        "zydis x64: mov [rsp+8],rbx çözüldü");
+            }
+        } catch (const PEHata& e) {
+            KONTROL(false, std::string("PE32+ hata: ") + e.what());
+        }
+    }
+    // d) LayerEngine: temiz PE → bölüm düğümleri + paketsiz dürüst rapor
+    {
+        Bytes pe_b = sentetik_pe_uret(0x400, 0x2000, {});
+        PE32 pe(pe_b);
+        LayerEngineRapor r = layer_engine_calistir(pe, kb);
+        KONTROL(!r.dugumler.empty() && r.dugumler[0].tur == KatmanTuru::PE_FILE,
+                "layer-engine: kök düğüm PE_FILE");
+        KONTROL(!r.packed && r.lzma_cozulen == 0,
+                "layer-engine: temiz PE → LZMA katmanı aranmadı (dürüst)");
+        int bolum_dugum = 0;
+        for (const auto& d : r.dugumler)
+            if (d.tur == KatmanTuru::SECTION) ++bolum_dugum;
+        // bölümler daha spesifik türlere sınıflaşır (Faz-1 tasarımı):
+        // .text → NATIVE_CODE · rsz=0 bölüm → VM_BYTECODE (malzemeye bekliyor)
+        int native = 0, vm = 0;
+        for (const auto& d : r.dugumler) {
+            if (d.tur == KatmanTuru::NATIVE_CODE && d.ad == ".text") ++native;
+            if (d.tur == KatmanTuru::VM_BYTECODE && d.ad == ".retard0") ++vm;
+        }
+        KONTROL(bolum_dugum + native + vm == 2 && native == 1 && vm == 1,
+                "layer-engine: 2 bölüm düğümü sınıflaşmış (.text→NATIVE, "
+                ".retard0→VM_BYTECODE)");
+        KONTROL(!r.json().empty() && r.json().find("\"dugumler\"") !=
+                                          std::string::npos,
+                "layer-engine: JSON çıktısı üretildi");
+    }
+    // e) LayerEngine: MOB fixture → LZMA katmanları grafiğe girer
+    {
+        std::string yol = kok + "/tests/fixtures/metin2-mobware-v3.dll";
+        namespace fs = std::filesystem;
+        if (fs::exists(yol)) {
+            auto v = dosya_oku(yol);
+            PE32 pe(*v);
+            LayerEngineRapor r = layer_engine_calistir(pe, kb);
+            KONTROL(r.packed && r.lzma_cozulen == 4,
+                    "layer-engine MOB: 4 LZMA akışı katman düğümü olarak");
+            int lzma_dugum = 0, meta_dugum = 0;
+            for (const auto& d : r.dugumler) {
+                if (d.tur == KatmanTuru::COMPRESSED_LZMA) ++lzma_dugum;
+                if (d.tur == KatmanTuru::LOADER_METADATA) ++meta_dugum;
+            }
+            KONTROL(lzma_dugum == 4,
+                    "layer-engine MOB: 4 COMPRESSED_LZMA düğümü (sha + hipotez)");
+            KONTROL(meta_dugum >= 1,
+                    "layer-engine MOB: PACKER_INFO → LOADER_METADATA düğümü");
+            KONTROL(r.maks_ulasilan_derinlik >= 1,
+                    "layer-engine MOB: katman derinliği ≥1 (kök→akış)");
+            bool cozulmus_sha = false;
+            for (const auto& d : r.dugumler)
+                if (d.tur == KatmanTuru::COMPRESSED_LZMA && d.cozulmus_icerik_var &&
+                    d.sha256.size() == 64)
+                    cozulmus_sha = true;
+            KONTROL(cozulmus_sha,
+                    "layer-engine MOB: çözülmüş içeriğin sha256'ı kayıtlı");
+        }
+    }
+}
+
+
 int main(int argc, char** argv) {
     std::string kok = argc > 1 ? argv[1] : ".";
     printf("vmp-suite test paketi (kök: %s)\n", kok.c_str());
@@ -974,6 +1197,7 @@ int main(int argc, char** argv) {
         test_koruma(kok, kb);
         test_anti_analiz(kok, kb);
         test_faz0_sentinelleri(kok, kb);
+        test_faz1(kok, kb);
         entegrasyon(kok, kb);
     } catch (const KBHata& e) {
         KONTROL(false, e.what());

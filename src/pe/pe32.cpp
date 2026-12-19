@@ -18,6 +18,11 @@ static uint32_t rd32(const Bytes& v, size_t o) {
     memcpy(&x, v.data() + o, 4);
     return x;
 }
+static uint64_t rd64(const Bytes& v, size_t o) {
+    uint64_t x;
+    memcpy(&x, v.data() + o, 8);
+    return x;
+}
 
 PE32::PE32(Bytes veri_) : veri(std::move(veri_)) {
     const Bytes& v = veri;
@@ -29,18 +34,45 @@ PE32::PE32(Bytes veri_) : veri(std::move(veri_)) {
         throw PEHata("PE imzası yok");
     n_bolum = rd16(v, e_lfanew + 6);
     karakteristik = rd16(v, e_lfanew + 22);
-    uint16_t opt_boyut = rd16(v, e_lfanew + 20);
-    uint32_t opt = e_lfanew + 24;
-    uint16_t sihirli = rd16(v, opt);
-    if (sihirli != 0x10b)
-        throw PEHata("PE32 değil (sihirli 0x" + hex_yaz(v.data() + opt, 2) + ")");
-    ep_rva = rd32(v, opt + 16);
-    goruntu_tabani = rd32(v, opt + 28);
-    dosya_hizalama = rd32(v, opt + 36);
+    opt_boyut = rd16(v, e_lfanew + 20);
+    opt_ofset = e_lfanew + 24;
+    opt_sihirli = rd16(v, opt_ofset);
+    // Faz-1: PE32 (0x10B) VE PE32+ (0x20B) — x64 artık reddedilmez.
+    if (opt_sihirli != 0x10b && opt_sihirli != 0x20b)
+        throw PEHata("PE32/PE32+ değil (sihirli 0x" +
+                     hex_yaz(v.data() + opt_ofset, 2) + ")");
+    x64 = (opt_sihirli == 0x20b);
+    ep_rva = rd32(v, opt_ofset + 16);
+    if (x64) {
+        // PE32+: ImageBase opt+24 (8 bayt); SectionAlignment opt+32.
+        goruntu_tabani64 = rd64(v, opt_ofset + 24);
+        goruntu_tabani = uint32_t(goruntu_tabani64);
+        dosya_hizalama = rd32(v, opt_ofset + 32);
+    } else {
+        goruntu_tabani = rd32(v, opt_ofset + 28);
+        goruntu_tabani64 = goruntu_tabani;
+        dosya_hizalama = rd32(v, opt_ofset + 36);
+    }
     if (dosya_hizalama == 0) dosya_hizalama = 0x200;
     dll = (karakteristik & 0x2000) != 0;
 
-    uint32_t bt = opt + opt_boyut;
+    // ── Faz-1: DataDirectory'ler MERKEZİ olarak ayrıştırılır ────────────────
+    // PE32: opt+96 · PE32+: opt+112 · 16 giriş × 8 bayt
+    {
+        size_t dd_bas = x64 ? size_t(opt_ofset) + 112 : size_t(opt_ofset) + 96;
+        size_t dd_son = size_t(opt_ofset) + opt_boyut;
+        for (int i = 0; i < 16; ++i) {
+            size_t o = dd_bas + size_t(i) * 8;
+            VeriDiziniGirdisi g;
+            if (o + 8 <= v.size() && o + 8 <= dd_son) {
+                g.rva = rd32(v, o);
+                g.boyut = rd32(v, o + 4);
+            }
+            veri_dizinleri.push_back(g);
+        }
+    }
+
+    uint32_t bt = opt_ofset + opt_boyut;
     for (uint16_t i = 0; i < n_bolum; ++i) {
         uint32_t o = bt + uint32_t(i) * 40;
         if (size_t(o) + 40 > v.size()) break;

@@ -64,6 +64,26 @@ else()
   set(VMP_HAVE_UNICORN OFF)
 endif()
 
+# ── zydis (gerçek x86/x86-64 disassembler; yoksa disasm modülü geri düşer) ───
+set(ZYDIS_HINT "" CACHE PATH "zydis kurulum prefix'i (ör. work/deps/zydis-install)")
+find_path(ZYDIS_INC NAMES Zydis/Zydis.h HINTS ${ZYDIS_HINT}/include /usr/include)
+find_library(ZYDIS_LIB NAMES Zydis HINTS ${ZYDIS_HINT}/lib /usr/lib /usr/lib/x86_64-linux-gnu)
+find_library(ZYCORE_LIB NAMES Zycore HINTS ${ZYDIS_HINT}/lib /usr/lib /usr/lib/x86_64-linux-gnu)
+if(ZYDIS_INC AND ZYDIS_LIB AND ZYCORE_LIB)
+  message(STATUS "zydis bulundu: ${ZYDIS_LIB} (+ ${ZYCORE_LIB})")
+  add_library(Zydis::Zydis UNKNOWN IMPORTED)
+  set_target_properties(Zydis::Zydis PROPERTIES
+    IMPORTED_LOCATION ${ZYDIS_LIB}
+    INTERFACE_INCLUDE_DIRECTORIES ${ZYDIS_INC})
+  add_library(Zycore::Zycore UNKNOWN IMPORTED)
+  set_target_properties(Zycore::Zycore PROPERTIES
+    IMPORTED_LOCATION ${ZYCORE_LIB})
+  set(VMP_HAVE_ZYDIS ON)
+else()
+  message(WARNING "zydis bulunamadı — disasm modülü GERİ DÖNÜŞ modunda (talimat-doğrulama kapalı)")
+  set(VMP_HAVE_ZYDIS OFF)
+endif()
+
 # ── kütüphane: vmp_core ──────────────────────────────────────────────────────
 file(GLOB_RECURSE VMP_CORE_SRC
   ${VMP_SRC}/core/*.cpp
@@ -76,6 +96,12 @@ file(GLOB_RECURSE VMP_CORE_SRC
 add_library(vmp_core STATIC ${VMP_CORE_SRC})
 target_include_directories(vmp_core PUBLIC ${VMP_INC} ${VMP_ROOT})
 target_link_libraries(vmp_core PUBLIC ${VMP_LZMA_HEDEF})
+if(VMP_HAVE_ZYDIS)
+  target_compile_definitions(vmp_core PUBLIC VMP_HAVE_ZYDIS=1)
+  target_link_libraries(vmp_core PUBLIC Zydis::Zydis Zycore::Zycore)
+else()
+  target_compile_definitions(vmp_core PUBLIC VMP_HAVE_ZYDIS=0)
+endif()
 
 # emulator (unicorn varsa gerçek, yoksa stub)
 add_library(vmp_emulator STATIC ${VMP_SRC}/emulator/livestep.cpp)

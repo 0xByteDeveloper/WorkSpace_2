@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "vmp/analysis/tespit.hpp"
+#include "vmp/core/disasm.hpp"
 #include "vmp/core/hexutil.hpp"
 #include "vmp/unpack/lzma.hpp"
 
@@ -110,20 +111,66 @@ void katman_tara(std::vector<AntiBulgu>& bulgular, const Bytes& katman_veri,
                  const std::string& kampanya_dr) {
     bool vm_akisi = katman.find("vm-akışı") != std::string::npos;
     const char* guven = vm_akisi ? "low" : "medium";
+
+    // ── Faz-1: TALİMAT-DOĞRULAMALI tarama (Zydis) ──────────────────────────
+    // Ham bayt çifti taraması operand/veri içindeki baytları da sayar.
+    // Zydis varsa talimat sınırları doğrulanır: bulgu sayıları ÇÖZÜLMÜŞ
+    // talimatlardan gelir; ham-bayt sayısı yalnız karşılaştırma notu olarak
+    // kalır. Zydis yoksa ham-bayt sayımı kullanılır (üst sınır — dürüst not).
+    bool talimat_hazir = disasm::hazir();
+    std::vector<disasm::Talimat> tal;
+    if (talimat_hazir && !katman_veri.empty())
+        tal = disasm::coz(katman_veri.data(), katman_veri.size(), dst_rva);
+    auto talimat_say = [&](bool (*kosul)(const disasm::Talimat&)) {
+        int adet = 0;
+        std::vector<uint32_t> konumlar;
+        for (const auto& x : tal) {
+            if (!x.gecerli || !kosul(x)) continue;
+            ++adet;
+            if (konumlar.size() < 8) konumlar.push_back(uint32_t(x.ofset));
+        }
+        return std::make_pair(adet, konumlar);
+    };
+    auto mod_notu = [&](int ham_sayim, int dogrulanmis) {
+        if (!talimat_hazir)
+            return std::string("ham-bayt taraması (zydis yok — ÜST SINIR, "
+                               "operand yanlış-pozitifi mümkün)");
+        return "talimat-doğrulanmış (zydis) · ham-bayt " +
+               std::to_string(ham_sayim) + " → talimat " +
+               std::to_string(dogrulanmis) + " · " +
+               std::to_string(ham_sayim > dogrulanmis
+                                  ? ham_sayim - dogrulanmis
+                                  : 0) +
+               " operand-yanlış-pozitifi elendi";
+    };
+
     // ── anti-VM ────────────────────────────────────────────────────────────
     {
-        auto [n, k] = sayim(katman_veri, 0x0f, 0xa2);  // CPUID
+        auto [ham_n, ham_k] = sayim(katman_veri, 0x0f, 0xa2);  // CPUID (bayt)
+        int n = ham_n;
+        std::vector<uint32_t> k = ham_k;
+        if (talimat_hazir) {
+            static auto kosul_cpu = [](const disasm::Talimat& x) {
+                return x.cpuid_mi;
+            };
+            auto [vn, vk] = talimat_say(kosul_cpu);
+            n = vn;
+            k = vk;
+        }
+        std::string notlar =
+            std::string(vm_akisi
+                            ? "VM-akışı bölgesi: kampanyanın 2 sabit CPUID "
+                              "sitesi bu bölgededir (MOB RVA 0x3d164a/"
+                              "0x71a33d) — handler gürültüsü de olabilir"
+                            : "özgün kod bölgesi: programın kendi CPUID "
+                              "kullanımı — VMP CPUID kontrolleri VM-akış "
+                              "bölgesindedir") +
+            " · " + mod_notu(ham_n, n);
         bulgu_ekle(
             bulgular, "anti-vm", "CPUID talimatı (hypervisor kontrolü adayı)",
-            katman.c_str(), dst_rva, n, k, guven,
+            katman.c_str(), dst_rva, n, k, talimat_hazir ? "high" : guven,
             "runtime/core.cc:264-272 — __cpuid yaprak 1, ECX bit 31",
-            kampanya_cpuid,
-            vm_akisi
-                ? "VM-akış bölgesi: kampanyanın 2 sabit CPUID sitesi bu "
-                  "bölgededir (MOB RVA 0x3d164a/0x71a33d) — handler "
-                  "gürültüsü de olabilir"
-                : "özgün kod bölgesi: programın kendi CPUID "
-                  "kullanımı — VMP CPUID kontrolleri VM-akış bölgesindedir");
+            kampanya_cpuid, notlar.c_str());
     }
     {
         auto [n, k] = vmxh_sayim(katman_veri);
@@ -153,58 +200,105 @@ void katman_tara(std::vector<AntiBulgu>& bulgular, const Bytes& katman_veri,
                    "manager); bulgu=şifresiz durum");
     }
     // ── anti-debug ─────────────────────────────────────────────────────────
-    // x86 opcode doğruluğu (Faz-0 düzeltmesi — Intel SDM Vol.2A Tablo A-4):
-    //   MOV r32, DRx (okuma) = 0F 21 · MOV DRx, r32 (yazma) = 0F 23
-    //   MOV r32, CRx (okuma) = 0F 20 · MOV CRx, r32 (yazma) = 0F 22
-    //   (0F 20/0F 22 kontrol-yazmaçlarıdır — DRx DEĞİLDİR; eski kod 0F 20'yi
-    //    'mov drX, r32' sanıyordu → yanlış etiket + yanlış sayım)
+    // x86 opcode doğruluğu (Faz-0 düzeltmesi — Intel SDM Vol.2A):
+    //   MOV r32,DRx = 0F 21 · MOV DRx,r32 = 0F 23 (DRx ailesi)
+    //   MOV r32,CRx = 0F 20 · MOV CRx,r32 = 0F 22 (CRx — ayrı yan-kanıt ailesi)
     {
-        auto [n, k] = sayim(katman_veri, 0x0f, 0x21);  // mov r32, drX (okuma)
-        auto [n2, k2] = sayim(katman_veri, 0x0f, 0x23);  // mov drX, r32 (yazma)
-        int toplam = n + n2;
-        std::vector<uint32_t> kk = k;
-        kk.insert(kk.end(), k2.begin(), k2.end());
+        auto [ham1, ham1k] = sayim(katman_veri, 0x0f, 0x21);
+        auto [ham2, ham2k] = sayim(katman_veri, 0x0f, 0x23);
+        int ham_toplam = ham1 + ham2;
+        int n = ham_toplam;
+        std::vector<uint32_t> kk = ham1k;
+        kk.insert(kk.end(), ham2k.begin(), ham2k.end());
+        if (talimat_hazir) {
+            static auto kosul_dr = [](const disasm::Talimat& x) {
+                return x.dr_erisimi;
+            };
+            auto [vn, vk] = talimat_say(kosul_dr);
+            n = vn;
+            kk = vk;
+        }
+        std::string notlar =
+            std::string(vm_akisi ? "VM-akışı: bayt çifti gürültüsü olabilir"
+                                 : "özgün kod: DR erişimi güçlü göstergedir") +
+            " · " + mod_notu(ham_toplam, n);
         bulgu_ekle(bulgular, "anti-debug",
                    "Debug-register erişimi (mov r32,drX=0F21 / mov drX,r32=0F23)",
-                   katman.c_str(), dst_rva, toplam, kk, guven,
-                   "runtime/core.cc:402-914 — DR kayıt kontrolü",
-                   kampanya_dr,
-                   vm_akisi ? "VM-akışı: bayt çifti gürültüsü olabilir"
-                            : "özgün kod: DR erişimi güçlü göstergedir");
+                   katman.c_str(), dst_rva, n, kk,
+                   talimat_hazir ? "high" : guven,
+                   "runtime/core.cc:402-914 — DR kayıt kontrolü", kampanya_dr,
+                   notlar.c_str());
     }
     {
-        // Kontrol-yazmaçları ayrı aile — anti-debug kanıtı DEĞİL (yan-kanıt):
-        // ring-0/başlatma kodu ya da packer alışkanlığı göstergesi.
-        auto [n, k] = sayim(katman_veri, 0x0f, 0x20);  // mov r32, crX
-        auto [n2, k2] = sayim(katman_veri, 0x0f, 0x22);  // mov crX, r32
-        int toplam = n + n2;
-        std::vector<uint32_t> kk = k;
-        kk.insert(kk.end(), k2.begin(), k2.end());
+        // Kontrol-yazmaçları ayrı aile — anti-debug kanıtı DEĞİL (yan-kanıt).
+        auto [ham1, ham1k] = sayim(katman_veri, 0x0f, 0x20);
+        auto [ham2, ham2k] = sayim(katman_veri, 0x0f, 0x22);
+        int ham_toplam = ham1 + ham2;
+        int n = ham_toplam;
+        std::vector<uint32_t> kk = ham1k;
+        kk.insert(kk.end(), ham2k.begin(), ham2k.end());
+        if (talimat_hazir) {
+            static auto kosul_cr = [](const disasm::Talimat& x) {
+                return x.cr_erisimi;
+            };
+            auto [vn, vk] = talimat_say(kosul_cr);
+            n = vn;
+            kk = vk;
+        }
+        std::string notlar =
+            std::string("CRx erişimi ring-0/başlatma göstergesi — tek başına "
+                        "anti-debug kanıtı DEĞİL (ayrı kategori) · ") +
+            mod_notu(ham_toplam, n);
         bulgu_ekle(bulgular, "anti-analiz-yan-kanıt",
                    "Control-register erişimi (mov r32,crX=0F20 / mov crX,r32=0F22)",
-                   katman.c_str(), dst_rva, toplam, kk, "low",
+                   katman.c_str(), dst_rva, n, kk,
+                   talimat_hazir ? "medium" : "low",
                    "x86 SDM: CR0-CR7 erişimi (0F 20/0F 22) — DRx komutları "
                    "0F 21/0F 23'ten FARKLI",
-                   "",
-                   "CRx erişimi ring-0/başlatma göstergesi — tek başına "
-                   "anti-debug kanıtı DEĞİL (ayrı kategori)");
+                   "", notlar.c_str());
     }
     {
-        auto [n, k] = sayim(katman_veri, 0x0f, 0x31);  // RDTSC
+        auto [ham_n, ham_k] = sayim(katman_veri, 0x0f, 0x31);  // RDTSC (bayt)
+        int n = ham_n;
+        std::vector<uint32_t> k = ham_k;
+        if (talimat_hazir) {
+            static auto kosul_rdtsc = [](const disasm::Talimat& x) {
+                return x.rdtsc_mi;
+            };
+            auto [vn, vk] = talimat_say(kosul_rdtsc);
+            n = vn;
+            k = vk;
+        }
+        std::string notlar =
+            std::string("RDTSC performans ölçümünde de kullanılır — tek "
+                        "başına anti-debug kanıtı DEĞİL · ") +
+            mod_notu(ham_n, n);
         bulgu_ekle(bulgular, "anti-debug", "RDTSC zamanlama kontrolü adayı",
                    katman.c_str(), dst_rva, n, k, "low",
                    "anti_debug.yaml kontrol#13 (RDTSC deltası)",
-                   "V526-V528 timing dersleri",
-                   "RDTSC performans ölçümünde de kullanılır — tek başına "
-                   "anti-debug kanıtı DEĞİL");
+                   "V526-V528 timing dersleri", notlar.c_str());
     }
     {
-        auto [n, k] = sayim(katman_veri, 0xcd, 0x2d);  // INT 2Dh
+        auto [ham_n, ham_k] = sayim(katman_veri, 0xcd, 0x2d);  // INT 2Dh (bayt)
+        int n = ham_n;
+        std::vector<uint32_t> k = ham_k;
+        if (talimat_hazir) {
+            static auto kosul_int2d = [](const disasm::Talimat& x) {
+                return x.int_mi && x.int_numarasi == 0x2d;
+            };
+            auto [vn, vk] = talimat_say(kosul_int2d);
+            n = vn;
+            k = vk;
+        }
+        std::string notlar =
+            std::string(vm_akisi ? "VM-akışı: gürültü olasılığı yüksek"
+                                 : "özgün kod: debugger istisna tuzağı adayı") +
+            " · " + mod_notu(ham_n, n);
         bulgu_ekle(bulgular, "anti-debug", "INT 2Dh istisna kontrolü adayı",
-                   katman.c_str(), dst_rva, n, k, guven,
-                   "anti_debug.yaml kontrol#12 (int 2d/3 taramaları)",
-                   "", vm_akisi ? "VM-akışı: gürültü olasılığı yüksek"
-                                : "özgün kod: debugger istisna tuzağı adayı");
+                   katman.c_str(), dst_rva, n, k,
+                   talimat_hazir ? "high" : guven,
+                   "anti_debug.yaml kontrol#12 (int 2d/3 taramaları)", "",
+                   notlar.c_str());
     }
 }
 

@@ -2,10 +2,12 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <sys/stat.h>
 
 #include "vmp/analysis/surum.hpp"
 #include "vmp/analysis/anti_analiz.hpp"
 #include "vmp/analysis/koruma.hpp"
+#include "vmp/analysis/layer_engine.hpp"
 #include "vmp/analysis/tespit.hpp"
 #include "vmp/core/hexutil.hpp"
 #include "vmp/core/kb.hpp"
@@ -32,6 +34,8 @@ static void yardim() {
     printf("  vmp_tool loader-meta <dosya>             G1: loader şema tabloları (kaynak profili)\n");
     printf("  vmp_tool koruma <dosya>                  G5-G7: mesaj/SDK/koruma-türü + menü görünümü\n");
     printf("  vmp_tool anti-analiz <dosya>             G3-G4: katmanlı anti-VM/anti-debug (decoded LZMA)\n");
+    printf("  vmp_tool analyze <dosya> [--cikti-dizin out]  Faz-1: katman grafiği + koruma + anti-analiz\n");
+    printf("                                            (JSON: <cikti>/<sha256>/katman_grafigi.json)\n");
     printf("  vmp_tool selftest                       yerleşik test paketi\n");
     printf("  vmp_tool livestep-durum                 unicorn motoru durumu\n");
 }
@@ -336,6 +340,102 @@ static int komut_anti_analiz(const std::string& dosya) {
     }
 }
 
+// ── Faz-1: analyze — katman grafiği + koruma + anti-analiz birleşik rapor ──
+static int komut_analyze(int argc, char** argv) {
+    std::string dosya, cikti = "out";
+    for (int i = 2; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--cikti-dizin" && i + 1 < argc) cikti = argv[++i];
+        else if (dosya.empty()) dosya = a;
+    }
+    if (dosya.empty()) {
+        fprintf(stderr, "hata: dosya verilmedi\n");
+        return 2;
+    }
+    try {
+        vmp::KB kb = vmp::KB::yukle("knowledge");
+        kb.dogrula();
+        auto veri_opt = vmp::dosya_oku(dosya);
+        if (!veri_opt) {
+            fprintf(stderr, "hata: dosya okunamadı: %s\n", dosya.c_str());
+            return 1;
+        }
+        vmp::PE32 pe(*veri_opt);
+        std::string sha = vmp::sha256_hex(*veri_opt);
+        printf("analyze — katman grafiği + koruma + anti-analiz\n");
+        printf("girdi: %s (%zu bayt)\n", dosya.c_str(), veri_opt->size());
+        printf("sha256: %s\n\n", sha.c_str());
+
+        // 1) katman grafiği
+        vmp::LayerEngineRapor le = vmp::layer_engine_calistir(pe, kb);
+        printf("[KATMAN GRAFİĞİ]\n");
+        for (const auto& satir : le.ozet_satirlari) printf("%s\n", satir.c_str());
+        printf("\n");
+        printf("[KATMAN OLAYLARI]\n");
+        for (const auto& o : le.olaylar) printf("  %s\n", o.c_str());
+
+        // 2) koruma (kanıt temelli menü)
+        vmp::KorumaRapor kr = vmp::koruma_analizi(pe, kb);
+        printf("\n[KORUMA MENÜSÜ — kanıt zincirli]\n");
+        for (const auto& m : kr.menu) {
+            printf("  [%-14s] %-36s = %s\n", m.sekme.c_str(),
+                   m.anahtar.c_str(), m.deger.c_str());
+            printf("      kanıt: %s\n", m.kanit.c_str());
+        }
+
+        // 3) anti-analiz (talimat-doğrulamalı)
+        vmp::AntiAnalizRapor aa = vmp::anti_analiz(pe, kb);
+        printf("\n[ANTİ-ANALİZ BULGULARI]\n");
+        for (const auto& b : aa.bulgular) {
+            printf("  [%s] %s\n", b.kategori.c_str(), b.yontem_ailesi.c_str());
+            printf("      katman=%s dst=%s adet=%d güven=%s\n",
+                   b.katman.c_str(), vmp::hex0x(b.dst_rva).c_str(), b.adet,
+                   b.guven.c_str());
+        }
+        for (const auto& satir : aa.ozet_satirlari) printf("%s\n", satir.c_str());
+
+        // 4) kum havuzuna yaz: katman_grafigi.json + analiz_raporu.txt
+        {
+            std::string kum = cikti + "/" + sha;
+            // dizinleri oluştur (boru.cpp dizin_yarat eşdeğeri)
+            {
+                std::string guncel;
+                for (size_t i = 0; i < kum.size(); ++i) {
+                    guncel += kum[i];
+                    if (kum[i] == '/' || i + 1 == kum.size())
+                        mkdir(guncel.c_str(), 0755);
+                }
+            }
+            vmp::Bytes j = vmp::Bytes(le.json().begin(), le.json().end());
+            vmp::dosya_yaz(kum + "/katman_grafigi.json", j);
+            std::string rapor = "vmp-suite ANALIZ RAPORU\n=====================\n"
+                                "girdi: " + dosya + "\nsha256: " + sha +
+                                "\n\n== KATMAN GRAFİĞİ ==\n";
+            for (const auto& s2 : le.ozet_satirlari) rapor += s2 + "\n";
+            rapor += "\n== KATMAN OLAYLARI ==\n";
+            for (const auto& o : le.olaylar) rapor += o + "\n";
+            rapor += "\n== KORUMA MENÜSÜ ==\n";
+            for (const auto& m : kr.menu)
+                rapor += "[" + m.sekme + "] " + m.anahtar + " = " + m.deger +
+                         "\n    kanıt: " + m.kanit + "\n";
+            rapor += "\n== ANTİ-ANALİZ ==\n";
+            for (const auto& b : aa.bulgular)
+                rapor += "[" + b.kategori + "] " + b.yontem_ailesi + " · katman=" +
+                         b.katman + " adet=" + std::to_string(b.adet) +
+                         " güven=" + b.guven + "\n    not: " + b.notlar + "\n";
+            for (const auto& s2 : aa.ozet_satirlari) rapor += s2 + "\n";
+            vmp::Bytes r2 = vmp::Bytes(rapor.begin(), rapor.end());
+            vmp::dosya_yaz(kum + "/analiz_raporu.txt", r2);
+            printf("\nçıkış: %s/katman_grafigi.json + analiz_raporu.txt\n",
+                   kum.c_str());
+        }
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "hata: %s\n", e.what());
+        return 1;
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         yardim();
@@ -343,6 +443,7 @@ int main(int argc, char** argv) {
     }
     std::string komut = argv[1];
     if (komut == "unpack") return komut_unpack(argc, argv);
+    if (komut == "analyze") return komut_analyze(argc, argv);
     if (komut == "matris") return komut_matris(argc, argv);
     if (komut == "kozcrc") return komut_kozcrc(argc, argv);
     if (komut == "delta-k") return komut_delta_k();

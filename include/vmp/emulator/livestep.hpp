@@ -113,6 +113,11 @@ class LivestepMotor {
 public:
     /// Faz-4: TEB/PEB + sahte modüller + API shim kurulumu (gorsel_kur).
     void shim_katmani_kur(const PE32& pe);
+    /// Tier-S: x64 katman (GS-TEB · Ldr64 · kernelbase/ucrtbase · ApiSetMap
+    /// v6 · SYSCALL/CPUID/RDTSC kancaları kos() içinde bağlanır).
+    void x64_shim_katmani_kur(const PE32& pe);
+    /// Tier-S: x64 sahte modül (PE32+ başlık + export iskeleti).
+    void modul_yaz64(uint32_t modul, const char* dll_adi);
     /// Faz-4: shim API çağrısı — argümanları yığıttan okur, EAX'ı belirler.
     /// (hook geri-çağrısından erişilir — public)
     void shim_cagrisi(uint32_t adres);

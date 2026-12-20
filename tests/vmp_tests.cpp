@@ -2069,33 +2069,142 @@ static void test_faz45_livestep() {
         KONTROL(slot != 0 && motor.shim_bolgesinde(slot),
                 "IAT yuvası shim bölgesindeki stub adresini taşıyor");
     }
-    // ── e) x64 dürüst red ────────────────────────────────────────────────
+    // ── e) Tier-S: x64 tam destek (GS-TEB · Ldr64 · ApiSetMap · SYSCALL) ─
     {
-        // minimal PE32+ (0x20B)
-        Bytes f;
-        f.insert(f.end(), 0x40, 0);
+        // PE32+ iskeleti: .text @0x1000 (ham 0x400) · ImageBase 0x140000000
+        const uint32_t text_rsz = 0x100;
+        Bytes f(0x400 + text_rsz, 0);
+        auto w16 = [&](size_t o, uint16_t v) { memcpy(f.data() + o, &v, 2); };
+        auto w32 = [&](size_t o, uint32_t v) { memcpy(f.data() + o, &v, 4); };
+        auto w64 = [&](size_t o, uint64_t v) { memcpy(f.data() + o, &v, 8); };
         f[0] = 'M';
         f[1] = 'Z';
-        uint32_t lfa = 0x40;
-        memcpy(f.data() + 0x3c, &lfa, 4);
-        f.push_back('P');
-        f.push_back('E');
-        f.push_back(0);
-        f.push_back(0);
-        uint8_t coff[20] = {0x64, 0x86, 1, 0, 0xF0, 0};  // AMD64, 1 bölüm
-        f.insert(f.end(), coff, coff + 20);
-        f.resize(f.size() + 0xF0, 0);   // opt başlık sıfır
-        uint16_t m20b = 0x20B;
-        memcpy(f.data() + 0x58, &m20b, 2);
-        f.resize(f.size() + 40, 0);     // 1 bölüm başlığı
-        f.resize(0x400, 0xCC);
+        w32(0x3C, 0x40);
+        f[0x40] = 'P';
+        f[0x41] = 'E';
+        w16(0x44, 0x8664);   // AMD64
+        w16(0x46, 1);        // 1 bölüm
+        w16(0x54, 0xF0);
+        w16(0x56, 0x0022);
+        const size_t opt = 0x58;
+        w16(opt, 0x20B);
+        w32(opt + 16, 0x1000);           // EP
+        w64(opt + 24, 0x140000000ull);   // ImageBase
+        w32(opt + 32, 0x1000);
+        w32(opt + 36, 0x200);
+        w32(opt + 56, 0x3000);
+        w32(opt + 60, 0x400);
+        w32(opt + 92, 16);
+        const size_t sh = 0x58 + 0xF0;
+        memcpy(f.data() + sh, ".text", 5);
+        w32(sh + 8, text_rsz);
+        w32(sh + 12, 0x1000);
+        w32(sh + 16, text_rsz);
+        w32(sh + 20, 0x400);
+        w32(sh + 36, 0x60000020);
+        // x64 kodu:
+        //  mov rax, gs:[0x30]        ; TEB self → kanıt: GS tabanı kurulu
+        //  mov [0x200000], rax       ; kaydet
+        //  mov rax, gs:[0x60]        ; PEB
+        //  mov rbx, [rax+0x18]       ; PEB+0x18 → Ldr64
+        //  mov rcx, [rbx+0x10]       ; Ldr.InLoadOrderModuleList.Flink
+        //  mov rdx, [rcx+0x30]       ; ilk modül DllBase (vmp_target)
+        //  mov [0x200008], rdx
+        //  mov rax, [rax+0x68]       ; PEB+0x68 → ApiSetMap
+        //  mov r10d, [rax]           ; Version (6 olmalı)
+        //  mov [0x200010], r10d
+        //  mov r10d, [rax+0x0C]      ; Count (>0)
+        //  add [0x200010], r10d      ; Version+Count kaydet
+        //  xor eax, eax
+        //  mov eax, 0x18             ; SSN ( örnek )
+        //  syscall                   ; kanca: RAX=0
+        //  mov [0x200018], rax
+        //  cpuid (leaf 0)            ; kanca: vendor yaz
+        //  mov [0x200020], ebx
+        //  rdtsc                     ; kanca: sayaç
+        //  mov [0x200028], rax
+        //  ret
+        uint8_t kod[] = {
+            0x65, 0x48, 0x8B, 0x04, 0x25, 0x30, 0x00, 0x00, 0x00,
+            0x48, 0x89, 0x04, 0x25, 0x00, 0x00, 0x20, 0x00,
+            0x65, 0x48, 0x8B, 0x04, 0x25, 0x60, 0x00, 0x00, 0x00,
+            0x48, 0x8B, 0x58, 0x18,
+            0x48, 0x8B, 0x4B, 0x10,
+            0x48, 0x8B, 0x51, 0x30,
+            0x48, 0x89, 0x14, 0x25, 0x08, 0x00, 0x20, 0x00,
+            0x48, 0x8B, 0x40, 0x68,
+            0x44, 0x8B, 0x10,
+            0x44, 0x01, 0x14, 0x25, 0x10, 0x00, 0x20, 0x00,
+            0x44, 0x8B, 0x50, 0x0C,
+            0x44, 0x01, 0x14, 0x25, 0x10, 0x00, 0x20, 0x00,
+            0x48, 0x31, 0xC0,
+            0xB8, 0x18, 0x00, 0x00, 0x00,
+            0x0F, 0x05,
+            0x48, 0x89, 0x04, 0x25, 0x18, 0x00, 0x20, 0x00,
+            0x31, 0xC0,
+            0x0F, 0xA2,
+            0x48, 0x89, 0x1C, 0x25, 0x20, 0x00, 0x20, 0x00,
+            0x0F, 0x31,
+            0x48, 0x89, 0x04, 0x25, 0x28, 0x00, 0x20, 0x00,
+            0xC3};
+        memcpy(f.data() + 0x400, kod, sizeof(kod));
         try {
             PE32 pe(f);
             KONTROL(pe.x64, "test PE'si PE32+");
             LivestepMotor motor;
-            KONTROL(!motor.gorsel_kur(pe, {}),
-                    "x64 hedef DÜRÜST RED (livestep yalnız x86-32 — "
-                    "32-bit kipte sessiz koşmaz)");
+            KONTROL(motor.gorsel_kur(pe, {}),
+                    "Tier-S: x64 hedef UC_MODE_64 ile görsel kurulur");
+            // Ldr64: kernel32/ntdll/kernelbase/ucrtbase aranır
+            uint32_t k32 = 0, kbase = 0, ucrt = 0;
+            KONTROL(motor.ldr_modul_tabani("kernel32.dll", k32) && k32 != 0,
+                    "Ldr64: kernel32.dll DllBase bulunur");
+            KONTROL(motor.ldr_modul_tabani("kernelbase.dll", kbase) &&
+                        kbase != 0,
+                    "Ldr64: kernelbase.dll (Tier-S ek modül)");
+            KONTROL(motor.ldr_modul_tabani("ucrtbase.dll", ucrt) && ucrt != 0,
+                    "Ldr64: ucrtbase.dll (CRT ana makinesi)");
+            LivestepAyar ayar;
+            ayar.giris_rva = 0x1000;
+            ayar.talimat_butcesi = 5000;
+            LivestepSonuc s = motor.kos(ayar);
+            KONTROL(s.tamamlandi,
+                    "x64 koşu tamamlandı (GS/Ldr64/ApiSetMap/syscall yolu)");
+            // ölçüm: TEB self
+            uint64_t teb_oku = 0;
+            motor.bellek_oku(0x200000, &teb_oku, 8);
+            KONTROL(teb_oku == 0x7FFDF000ull,
+                    "gs:[0x30] TEB self işaretçisi okundu");
+            // ölçüm: ilk modül DllBase = hedef görüntü
+            uint64_t dllbase = 0;
+            motor.bellek_oku(0x200008, &dllbase, 8);
+            KONTROL(dllbase == 0x140000000ull,
+                    "Ldr64 ilk modül DllBase = hedef ImageBase");
+            // ölçüm: ApiSetMap Version(6) + Count(>0)
+            uint32_t apiset_ozet = 0;
+            motor.bellek_oku(0x200010, &apiset_ozet, 4);
+            KONTROL(apiset_ozet > 6,
+                    "ApiSetMap v6 kod yoluyla okundu (Version+Count toplamı)");
+            // ölçüm: syscall sonrası RAX=0 (STATUS_SUCCESS)
+            uint64_t syscall_sonuc = 0xFFFF;
+            motor.bellek_oku(0x200018, &syscall_sonuc, 8);
+            KONTROL(syscall_sonuc == 0,
+                    "SYSCALL kancası RAX=STATUS_SUCCESS döndürür");
+            // ölçüm: CPUID leaf0 vendor 'Genu'
+            uint64_t vendor = 0;
+            motor.bellek_oku(0x200020, &vendor, 8);
+            KONTROL(vendor == 0x756E6547ull,
+                    "CPUID kancası GenuineIntel vendor'ı yazar");
+            // ölçüm: RDTSC monotonic
+            uint64_t tsc = 0;
+            motor.bellek_oku(0x200028, &tsc, 8);
+            KONTROL(tsc >= 0x1000, "RDTSC kancası monotonik sayaç döndürür");
+            KONTROL(s.etiket == "MOCKED_EMULATION",
+                    "x64 koşu MOCKED_EMULATION etiketi taşır");
+            // ApiSetMap bellek yapısı doğrudan doğrula
+            uint32_t baslik[7] = {0};
+            motor.bellek_oku(0x7FFC0000, baslik, 28);
+            KONTROL(baslik[0] == 6 && baslik[3] > 0 && baslik[6] != 0,
+                    "ApiSetMap başlığı: v6 · Count · hash faktörü");
         } catch (const PEHata&) {
             KONTROL(false, "PE32+ kurulum hatası");
         }
@@ -2106,6 +2215,10 @@ static void test_faz45_livestep() {
 void tier_a_testleri();
 int tier_a_gecen();
 int tier_a_kalan();
+// Tier-S köprüsü (tests/tier_s_tests.cpp)
+void tier_s_testleri(const std::string& kok);
+int tier_s_gecen();
+int tier_s_kalan();
 
 int main(int argc, char** argv) {
     std::string kok = argc > 1 ? argv[1] : ".";
@@ -2149,6 +2262,15 @@ int main(int argc, char** argv) {
         tier_a_testleri();
         gecen += tier_a_gecen();
         kalan += tier_a_kalan();
+        // Tier-S (find_v39 + çoklu props; knowledge kökten yüklenir)
+        try {
+            KB kb2 = KB::yukle(kok + "/knowledge");
+            tier_s_testleri(kok);
+            gecen += tier_s_gecen();
+            kalan += tier_s_kalan();
+        } catch (const KBHata&) {
+            KONTROL(false, "tier-s: knowledge yükleme hatası");
+        }
         entegrasyon(kok, kb);
     } catch (const KBHata& e) {
         KONTROL(false, e.what());

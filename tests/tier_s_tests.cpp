@@ -9,9 +9,11 @@
 #include <lzma.h>
 
 #include "vmp/core/kb.hpp"
+#include "vmp/core/disasm.hpp"
 #include "vmp/core/types.hpp"
 #include "vmp/pe/pe32.hpp"
 #include "vmp/unpack/lzma.hpp"
+#include "vmp/emulator/livestep.hpp"
 #include <memory>
 
 namespace {
@@ -512,6 +514,218 @@ static void test_oep64() {
     }
 }
 
+
+// ── Tier-S-4: find_xfers + StubEmulator + .iat + strip-vmp ───────────────────
+#include "vmp/vm/xfers.hpp"
+#include "vmp/unpack/pe_rebuilder.hpp"
+
+static void test_s4_zincir() {
+    printf("[tier-s xfers+stub+iat+strip]\n");
+    if (!disasm::hazir()) {
+        printf("  SKIP: zydis yok\n");
+        return;
+    }
+    // sentetik paketli PE32: .text (koçanlı kod) + .data + .vmp (VM bölümü,
+    // rsz'li — basit stub gövdeleri)
+    const uint32_t text_rva = 0x1000, vmp_rva = 0x4000;
+    Bytes text(0x400, 0x90);
+    // koçan 1 (call @0x1010): push eax; call VM_stub1 (0x4010)
+    text[0x10] = 0x50;
+    {
+        uint8_t call[5] = {0xE8};
+        int32_t rel = int32_t(0x4010 - (0x1000 + 0x11 + 5));
+        memcpy(call + 1, &rel, 4);
+        memcpy(text.data() + 0x11, call, 5);
+    }
+    // koçan 2 (jmp @0x1030): jmp VM_stub2 (0x4030) — k_vm_jmp adayı
+    {
+        uint8_t jmp[5] = {0xE9};
+        int32_t rel = int32_t(0x4030 - (0x1000 + 0x30 + 5));
+        memcpy(jmp + 1, &rel, 4);
+        memcpy(text.data() + 0x30, jmp, 5);
+    }
+    // ölü-veri bölgesi: içinde e8 baytı VAR ama talimat değil (operand içi)
+    // 0x50: mov eax, imm32 (içinde e8 geçer) → doğrusal tarama bulur ama
+    // talimat sınırında DEĞİL (CFG reddetmeli; doğrusal FP kaydı taşır)
+    text[0x50] = 0xB8;
+    text[0x51] = 0xE8;
+    text[0x52] = 0x00;
+    text[0x53] = 0x00;
+    text[0x54] = 0x00;
+    // VM bölümü (ham): stub1 = ret (düz dönüş) · stub2 = jmp geri .text+0x40
+    Bytes vmp(0x200, 0xCC);
+    vmp[0x10] = 0xC3;                      // stub1: ret → k_vm_call adayı
+    vmp[0x30] = 0xE9;                      // stub2: jmp 0x1040
+    {
+        int32_t rel = int32_t(0x1040 - (0x4030 + 5));
+        memcpy(vmp.data() + 0x31, &rel, 4);
+    }
+    // PE iskeleti (2 ham bölüm)
+    Bytes f(0x400 + 0x400 + 0x200 + 0x400, 0);
+    auto w16 = [&](size_t o, uint16_t v) { memcpy(f.data() + o, &v, 2); };
+    auto w32 = [&](size_t o, uint32_t v) { memcpy(f.data() + o, &v, 4); };
+    f[0] = 'M'; f[1] = 'Z'; w32(0x3C, 0x40);
+    f[0x40] = 'P'; f[0x41] = 'E';
+    w16(0x44, 0x014C); w16(0x46, 2); w16(0x54, 0xE0); w16(0x56, 0x0022);
+    const size_t opt = 0x58;
+    w16(opt, 0x10B); w32(opt + 16, 0x1000); w32(opt + 28, 0x10000000);
+    w32(opt + 32, 0x1000); w32(opt + 36, 0x200);
+    w32(opt + 56, 0x6000); w32(opt + 60, 0x400); w32(opt + 92, 16);
+    const size_t sh = 0x58 + 0xE0;
+    auto bolum = [&](size_t i, const char* ad, uint32_t vsz, uint32_t va,
+                     uint32_t rsz, uint32_t ham, uint32_t kr) {
+        size_t o = sh + i * 40;
+        memcpy(f.data() + o, ad, strlen(ad));
+        w32(o + 8, vsz); w32(o + 12, va);
+        w32(o + 16, rsz); w32(o + 20, ham);
+        w32(o + 36, kr);
+    };
+    bolum(0, ".text", 0x400, 0x1000, 0x400, 0x400, 0x60000020);
+    bolum(1, ".vmp", 0x200, 0x4000, 0x200, 0x800, 0x60000020);
+    memcpy(f.data() + 0x400, text.data(), text.size());
+    memcpy(f.data() + 0x800, vmp.data(), vmp.size());
+    PE32 pe(f);
+
+    // ── a) find_xfers ────────────────────────────────────────────────────
+    auto xr = find_xfers(pe, text, text_rva, {{vmp_rva, vmp_rva + 0x200}});
+    int cfg_olan = 0, lineer_olan = 0;
+    for (const auto& x : xr.aktarimlar)
+        if (x.kok == "cfg") ++cfg_olan;
+        else ++lineer_olan;
+    SKONTROL(cfg_olan == 2, "CFG yürüyüşü 2 gerçek koçanı bulur (call+jmp)");
+    // FP koçan (0xB8 imm'si): doğrusal tarama bunu da aday sayar —
+    // talimat sınırı doğrulaması olmadığı için DÜRÜST kayıt:
+    SKONTROL(xr.aktarimlar.size() >= 2, "aktarım listesi en az 2 gerçek");
+    bool call_var = false, jmp_var = false;
+    for (const auto& x : xr.aktarimlar) {
+        if (x.kok != "cfg") continue;
+        if (!x.jmp_mi && x.rva == 0x1011) call_var = true;
+        if (x.jmp_mi && x.rva == 0x1030) jmp_var = true;
+    }
+    SKONTROL(call_var, "call koçanı (0x1011) doğru sınıflandı");
+    SKONTROL(jmp_var, "jmp koçanı (0x1030) doğru sınıflandı");
+
+    // ── b) StubEmulator (write-rollback sınıflandırma) ──────────────────
+    if (livestep_kullanilabilir()) {
+        std::map<uint32_t, Bytes> harita;
+        harita[text_rva] = text;          // RVA-keyed
+        harita[vmp_rva] = vmp;
+        // VM bölümü .text'ten YÜKSEK RVA'da; harita RVA=adres olarak
+        // kullanılır (taban 0 varsayımı — stublar bağıl koşar)
+        StubEmulatorRapor sr = stublari_siniflandir(pe, harita,
+                                                    xr.aktarimlar, false, 768);
+        SKONTROL(sr.sonuclar.size() == xr.aktarimlar.size(),
+                 "her aktarım için stub koşusu yapıldı");
+        int call_sinifi = 0, jmp_sinifi = 0;
+        for (const auto& s : sr.sonuclar) {
+            if (s.sinif == StubSinif::KVmCall) ++call_sinifi;
+            if (s.sinif == StubSinif::KVmJmp) ++jmp_sinifi;
+        }
+        SKONTROL(call_sinifi >= 1, "ret-dönen stub → k_vm_call sınıflandı");
+        SKONTROL(jmp_sinifi >= 1, "geri-dallanan stub → k_vm_jmp sınıflandı");
+    } else {
+        printf("  SKIP: unicorn yok — stub koşusu atlandı\n");
+    }
+
+    // ── c) referanssız .iat inşası + yama ────────────────────────────────
+    std::vector<CozulmusKocan> cozulen;
+    {
+        CozulmusKocan k1;
+        k1.xfer_rva = 0x1011;
+        k1.resume_rva = 0x1016;   // call 5 bayt (push'tan sonra)
+        k1.jmp_mi = false;
+        k1.dll = "kernel32.dll";
+        k1.api = "LocalAlloc";
+        cozulen.push_back(k1);
+        CozulmusKocan k2;
+        k2.xfer_rva = 0x1030;
+        k2.resume_rva = 0x1035;
+        k2.jmp_mi = true;
+        k2.dll = "kernel32.dll";
+        k2.api = "VirtualAlloc";
+        cozulen.push_back(k2);
+    }
+    IatInsaaSonuc ins = iat_insaa_ve_yama(pe, cozulen);
+    SKONTROL(!ins.hata, ".iat inşası hatasız");
+    if (!ins.hata) {
+        SKONTROL(ins.slot_sayisi == 2, "2 API yuvası");
+        SKONTROL(ins.yamanan_kocan == 2, "2 koçan yamalandı");
+        // çıktı PE olarak yeniden çözülür
+        try {
+            PE32 yeni(ins.cikti);
+            SKONTROL(yeni.bolumler.size() == 3, "yeni PE 3 bölümlü (.iat eklendi)");
+            const Bolum* iat = yeni.bolum(".iat");
+            SKONTROL(iat != nullptr, ".iat bölümü mevcut");
+            if (iat) {
+                SKONTROL(iat->rsz > 0 && iat->ham > 0, ".iat bölümü içerikli");
+                // descriptor dizisi: 2 DLL? — tek dll (kernel32) → 1+1 kayıt
+                auto d0 = yeni.rva_ham(iat->va);
+                SKONTROL(d0.has_value(), ".iat RVA'ya eşlenir");
+                if (d0) {
+                    uint32_t oft = 0, name_rva = 0, ft = 0;
+                    memcpy(&oft, ins.cikti.data() + *d0, 4);
+                    memcpy(&name_rva, ins.cikti.data() + *d0 + 12, 4);
+                    memcpy(&ft, ins.cikti.data() + *d0 + 16, 4);
+                    SKONTROL(oft != 0 && name_rva != 0 && ft != 0,
+                             "descriptor alanları dolu");
+                    // DLL adı okunabilir
+                    auto no = yeni.rva_ham(name_rva);
+                    if (no) {
+                        std::string ad(reinterpret_cast<const char*>(
+                                           ins.cikti.data() + *no));
+                        SKONTROL(ad == "kernel32.dll",
+                                 "descriptor DLL adı doğru");
+                    }
+                }
+            }
+            // yamalı koçanlar: FF15 / FF25
+            auto h1 = yeni.rva_ham(0x1011);
+            if (h1) {
+                SKONTROL(ins.cikti[*h1] == 0xFF && ins.cikti[*h1 + 1] == 0x15,
+                         "call koçanı FF15 [VA] ile yamalandı");
+                uint32_t slot_va;
+                memcpy(&slot_va, ins.cikti.data() + *h1 + 2, 4);
+                SKONTROL(slot_va >= yeni.goruntu_tabani + ins.iat_bolum_rva,
+                         "FF15 slot VA'sı .iat bölgesinde");
+            }
+            auto h2 = yeni.rva_ham(0x1030);
+            if (h2)
+                SKONTROL(ins.cikti[*h2] == 0xFF && ins.cikti[*h2 + 1] == 0x25,
+                         "jmp koçanı FF25 [VA] ile yamalandı");
+        } catch (const PEHata&) {
+            SKONTROL(false, "yamalı çıktı PE olarak çözülemedi");
+        }
+    }
+
+    // ── d) strip-vmp ─────────────────────────────────────────────────────
+    StripVmpSonuc st = strip_vmp(pe, 0x1000, {".vmp"});
+    SKONTROL(!st.hata, "strip-vmp hatasız");
+    SKONTROL(st.atilan_bolumler.size() == 1 && st.atilan_bolumler[0] == ".vmp",
+             ".vmp bölümü atıldı");
+    try {
+        PE32 yeni(st.cikti);
+        SKONTROL(yeni.bolumler.size() == 1, "çıktı tek bölümlü (.text)");
+        SKONTROL(yeni.ep_rva == 0x1000, "OEP güncellendi");
+        SKONTROL(yeni.bolum(".vmp") == nullptr, ".vmp yok");
+        SKONTROL(yeni.bolum(".text") != nullptr, ".text korundu");
+    } catch (const PEHata&) {
+        SKONTROL(false, "strip çıktısı PE olarak çözülemedi");
+    }
+    // boş ad listesi + rsz=0 vsz>=1MB sezgisi
+    {
+        Bytes f2 = f;
+        // .vmp'yi rsz=0 vsz=2MB yap (ham bölge kalsın — parse rsz=0 ister)
+        const size_t sh2 = 0x58 + 0xE0;
+        uint32_t vsz2 = 0x200000, rsz2 = 0;
+        memcpy(f2.data() + sh2 + 40 + 8, &vsz2, 4);
+        memcpy(f2.data() + sh2 + 40 + 16, &rsz2, 4);
+        PE32 pe2(f2);
+        StripVmpSonuc st2 = strip_vmp(pe2, 0x1000, {});
+        SKONTROL(st2.atilan_bolumler.size() == 1,
+                 "sezgisel mod: rsz=0 vsz>=1MB bölümü atıldı");
+    }
+}
+
 int tier_s_gecen() { return gecen; }
 int tier_s_kalan() { return kalan; }
 
@@ -521,6 +735,7 @@ void tier_s_testleri(const std::string& kok) {
     printf("==========================================\n");
     test_find_v39(kok);
     test_oep64();
+    test_s4_zincir();
     printf("==========================================\n");
     printf("tier-s geçti: %d · kaldı: %d\n", gecen, kalan);
 }

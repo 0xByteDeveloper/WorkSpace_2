@@ -4,6 +4,8 @@
 // runtime kanıtları açıkça ayrıştırılır; uydurma "bulundu" üretilmez.
 #include "vmp/analysis/koruma.hpp"
 
+#include "vmp/analysis/function_analyzer.hpp"
+
 #include <cstring>
 #include <set>
 
@@ -276,9 +278,14 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
         if (m.kimlik == "MESSAGE_DEBUGGER_FOUND") m_dbg = &m;
         if (m.kimlik == "MESSAGE_VIRTUAL_MACHINE_FOUND") m_vm = &m;
     }
+    // Faz-4.5 (denetim B5): her menü satırı 5 kanonik durumdan birini
+    // taşır — Confirmed | Static candidate | Historical fixture evidence |
+    // Unknown | Not detected. 'Evet/Hayır' değeri ile durum AYNI DEĞİLDİR:
+    // değer bulgunun ne olduğudur, durum kanıtın GÜCÜDÜR.
     auto menu_ekle = [&](const std::string& sekme, const std::string& anahtar,
-                         const std::string& deger, const std::string& kanit) {
-        r.menu.push_back({sekme, anahtar, deger, kanit});
+                         const std::string& deger, const std::string& kanit,
+                         const std::string& statu) {
+        r.menu.push_back({sekme, anahtar, deger, kanit, statu});
     };
 
     // ── File sekmesi ─────────────────────────────────────────────────────────
@@ -286,7 +293,8 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
               packer_bulundu() ? "Evet" : "Hayır",
               packer_bulundu()
                   ? "PACKER_INFO tablosu + LZMA akışları (loader-meta, G1)"
-                  : "PACKER_INFO çapası bulunamadı · teşhis: " + t.teshis);
+                  : "PACKER_INFO çapası bulunamadı · teşhis: " + t.teshis,
+              packer_bulundu() ? "Confirmed" : "Not detected");
     {
         // Memory Protection: SECTION_INFO (loader.cc:2182) / CRC_INFO kanıtı.
         // G2 bulgusu: MP kapalıysa SECTION_INFO yazılmaz; tablo yokluğu
@@ -307,7 +315,10 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
                     "profilde tablo yazılmaz (uyumlu) — kesin karar için "
                     "MP-açık fixture gerekir";
         }
-        menu_ekle("File", "Memory Protection", deger, kanit);
+        menu_ekle("File", "Memory Protection", deger, kanit,
+                  si || (lm.crc_seed_biliniyor && !lm.crc_kayitlari.empty())
+                      ? "Confirmed"
+                      : "Unknown");
     }
     menu_ekle("File", "Import Protection",
               t.iat_ipucu.empty() && !aa.import_dizini_yok
@@ -318,7 +329,10 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
                          ? "import dizini RVA=0 (DataDirectory[1]) — "
                            "cpImportProtection etkisi"
                          : "IAT düzeni ipucu yok · import dizini mevcut")
-                  : t.iat_ipucu + " (SING .UzA1 düzeni — V466)");
+                  : t.iat_ipucu + " (SING .UzA1 düzeni — V466)",
+              (!t.iat_ipucu.empty() || aa.import_dizini_yok)
+                  ? "Confirmed"    // DataDirectory/IAT düzeni yapısal kanıt
+                  : "Unknown");
     {
         // Resource Protection: .rsrc bölümünün diskte malzemesi var mı?
         const Bolum* rsrc = pe.bolum(".rsrc");
@@ -335,7 +349,10 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
             kanit = ".rsrc ham verisi diskte mevcut (rsz=" +
                     hex0x(rsrc->rsz) + ")";
         }
-        menu_ekle("File", "Resource Protection", deger, kanit);
+        menu_ekle("File", "Resource Protection", deger, kanit,
+                  !rsrc ? "Not detected"
+                        : (rsrc->rsz == 0 && rsrc->vsz > 0 ? "Confirmed"
+                                                           : "Confirmed"));
     }
 
     // ── Detection sekmesi ────────────────────────────────────────────────────
@@ -362,7 +379,13 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
             kanit = "binary'de anti-debug kanıtı bulunamadı (mesaj şifreli "
                     "katmanda olabilir — runtime gözlem gerekir)";
         }
-        menu_ekle("Detection", "Debugger", deger, kanit);
+        // runtime-kanit = kampanya kanıtı (SHA-256 örnek-kapsamlı) →
+        // 'Historical fixture evidence'; talimat kanıtı → 'Static candidate'.
+        menu_ekle("Detection", "Debugger", deger, kanit,
+                  runtime ? "Historical fixture evidence"
+                          : (statik_mesaj || dbg_talimat_kanit
+                                 ? "Static candidate"
+                                 : "Not detected"));
     }
     {
         std::string deger, kanit;
@@ -389,7 +412,9 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
             deger = "Kanıt yok";
             kanit = "binary'de anti-VM kanıtı bulunamadı";
         }
-        menu_ekle("Detection", "Virtualization Tools", deger, kanit);
+        menu_ekle("Detection", "Virtualization Tools", deger, kanit,
+                  statik_mesaj || vm_talimat_kanit ? "Static candidate"
+                                                   : "Not detected");
     }
 
     // ── Additional sekmesi ───────────────────────────────────────────────────
@@ -397,7 +422,8 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
               t.rsz0_bolumler.empty()
                   ? "rsz=0 bölüm yok"
                   : "rsz=0 (malzemeye bekleyen): " +
-                        std::to_string(t.rsz0_bolumler.size()) + " bölüm");
+                        std::to_string(t.rsz0_bolumler.size()) + " bölüm",
+              "Confirmed");
     {
         // Strip Debug Information: DataDirectory[6] (Debug) gerçek bayrağı.
         auto [dd_rva, dd_boy] = dd_oku(6);
@@ -407,7 +433,8 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
                       ? "DataDirectory[6]=0 — debug dizini strip edilmiş ya "
                         "da hiç üretilmemiş"
                       : "debug dizini mevcut: rva=" + hex0x(dd_rva) + " boy=" +
-                            hex0x(dd_boy));
+                            hex0x(dd_boy),
+                  "Confirmed");
     }
     {
         // Strip Relocations: IMAGE_FILE_RELOCS_STRIPPED (0x0001) + DataDirectory[5].
@@ -429,12 +456,21 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
                     (fx ? " · FIXUP_INFO tablosu da bulundu (loader-meta)"
                         : "");
         }
-        menu_ekle("Additional", "Strip Relocations", deger, kanit);
+        menu_ekle("Additional", "Strip Relocations", deger, kanit,
+                  "Confirmed");
     }
 
     // ── Messages sekmesi: her sınıfın özeti ──────────────────────────────────
-    for (const auto& m : r.mesajlar)
-        menu_ekle("Messages", m.kimlik, m.statu, kirp(m.kanit));
+    for (const auto& m : r.mesajlar) {
+        // statik-bulundu → Static candidate · runtime-kanit → Historical
+        // fixture evidence (SHA-256 bağlı) · kaynak-profili → Unknown
+        std::string durum =
+            m.statu == "statik-bulundu"
+                ? "Static candidate"
+                : (m.statu == "runtime-kanit" ? "Historical fixture evidence"
+                                              : "Unknown");
+        menu_ekle("Messages", m.kimlik, m.statu, kirp(m.kanit), durum);
+    }
 
     // ── Functions sekmesi ────────────────────────────────────────────────────
     menu_ekle("Functions", "Protected Functions",
@@ -443,7 +479,51 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
               r.sdk_statik
                   ? "SDK marker statik bulgu (G6)"
                   : "SDK işaretleyicileri derlemede tüketilir (intel.cc:"
-                    "19579) — bölge tespiti tohum/CFG aşamasında (V469)");
+                    "19579) — bölge tespiti tohum/CFG aşamasında (V469)",
+              r.sdk_statik ? "Static candidate" : "Not detected");
+
+    // Faz-4.5 (denetim B5): FunctionAnalyzer ARTIK menüye bağlı — eski kod
+    // fonksiyon analizini hiç çağırmıyordu (mutation/ultra aday sayıları
+    // menüde görünmüyordu). Sınıflandırma SEZGİSEL → 'Static candidate'
+    // (kesin koruma türü gibi sunulmaz — ChatGPT uyarısı).
+    {
+        FunctionAnalyzerRapor fonk;
+        bool fonk_kosuldu = false;
+        {
+            std::map<uint32_t, Bytes> akislar;
+            if (t.packed_mi()) {
+                try {
+                    LzmaDetay dtmp;
+                    akislar = lzma_asamasi(pe, kb, dtmp);
+                } catch (const HataRaporu&) {
+                    akislar.clear();
+                }
+            }
+            try {
+                fonk = fonksiyon_analizi(pe, kb, akislar);
+                fonk_kosuldu = fonk.fonksiyon_sayisi > 0;
+            } catch (...) {
+                fonk_kosuldu = false;
+            }
+        }
+        std::string deger, kanit;
+        if (fonk_kosuldu) {
+            std::string dagilim;
+            for (const auto& [sinif, adet] : fonk.sinif_dagilimi)
+                dagilim += (dagilim.empty() ? "" : " · ") + sinif + " " +
+                           std::to_string(adet);
+            deger = std::to_string(fonk.fonksiyon_sayisi) + " fonksiyon";
+            kanit = "Zydis CFG envanteri: " + dagilim + " · belirsiz sınır " +
+                    std::to_string(fonk.belirsiz_sinir_sayisi) + " · çağrı "
+                    "kenarı " + std::to_string(fonk.cagri_kenari) +
+                    " · sınıflandırma SEZGİSEL (junk oranı + VM çağrısı)";
+        } else {
+            deger = "analiz koşmadı";
+            kanit = "paketli hedefte LZMA çözülemedi ya da .text içeriği yok";
+        }
+        menu_ekle("Functions", "Function Inventory", deger, kanit,
+                  fonk_kosuldu ? "Static candidate" : "Unknown");
+    }
     {
         // Compilation Types: ölçülmüş kanıt (ct-etiketli SDK işaretleri ∪
         // tohum dispatch siteleri). Eski kod model açıklamasını sabit basıyordu.
@@ -465,7 +545,8 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
             kanit = "ct-etiketli SDK işareti ve VM dispatch sitesi bulunamadı "
                     "(model: Virtualization/Mutation/Ultra — intel.cc:18436-53)";
         }
-        menu_ekle("Functions", "Compilation Types", deger, kanit);
+        menu_ekle("Functions", "Compilation Types", deger, kanit,
+                  ct_kanit.empty() ? "Not detected" : "Static candidate");
     }
 
     // ── 3.8+ VM sekmesi (gözlenen profil — doğrulanmamış) ────────────────────
@@ -474,8 +555,9 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
                   ? std::to_string(th.site_sayisi) + " dispatch sitesi (ölçüm)"
                   : "Kanıt yok",
               "ölçüm: tohum dispatch-site sayımı · 3.8+ parametreleri "
-              "(Default|Compact · 1-10 · 0-100%) kullanıcı gözlemi — fixture "
-              "kanıtı YOK (kaynak_harita.profil_38_gozeleme, unverified)");
+                  "(Default|Compact · 1-10 · 0-100%) kullanıcı gözlemi — fixture "
+                  "kanıtı YOK (kaynak_harita.profil_38_gozeleme, unverified)",
+              th.site_sayisi > 0 ? "Confirmed" : "Not detected");
 
     // ── özet ────────────────────────────────────────────────────────────────
     r.ozet_satirlari.push_back(

@@ -55,6 +55,11 @@ struct MenuSatiri {
     std::string anahtar;       // "Import Protection"
     std::string deger;         // "Evet (kanıt: …)" / "Hayır" / "Bilinmiyor"
     std::string kanit;
+    // Faz-4.5 (denetim B5): 5 kanonik durum — Confirmed | Static candidate |
+    // Historical fixture evidence | Unknown | Not detected. Sezgisel
+    // bulgular 'Static candidate' kalır; KESİNLİK iddiası yalnız yapısal
+    // kanıtla (ChatGPT+Gemini mutabakatı — 'candidate' kesin gibi sunulmaz).
+    std::string statu;
 };
 
 struct KorumaRapor {

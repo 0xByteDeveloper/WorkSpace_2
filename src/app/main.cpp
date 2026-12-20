@@ -296,7 +296,8 @@ static int komut_koruma(const std::string& dosya) {
         for (const auto& m : r.menu) {
             printf("  [%-15s] %-36s = %s\n", m.sekme.c_str(),
                    m.anahtar.c_str(), m.deger.c_str());
-            printf("      kanıt: %s\n", m.kanit.c_str());
+            printf("      kanıt: %s · durum: %s\n", m.kanit.c_str(),
+                   m.statu.c_str());
         }
         printf("\n");
         for (const auto& s : r.ozet_satirlari) printf("%s\n", s.c_str());
@@ -382,7 +383,8 @@ static int komut_analyze(int argc, char** argv) {
         for (const auto& m : kr.menu) {
             printf("  [%-14s] %-36s = %s\n", m.sekme.c_str(),
                    m.anahtar.c_str(), m.deger.c_str());
-            printf("      kanıt: %s\n", m.kanit.c_str());
+            printf("      kanıt: %s · durum: %s\n", m.kanit.c_str(),
+                   m.statu.c_str());
         }
 
         // 3) anti-analiz (talimat-doğrulamalı)
@@ -421,6 +423,7 @@ static int komut_analyze(int argc, char** argv) {
             rapor += "\n== KORUMA MENÜSÜ ==\n";
             for (const auto& m : kr.menu)
                 rapor += "[" + m.sekme + "] " + m.anahtar + " = " + m.deger +
+                         " · [" + m.statu + "]" +
                          "\n    kanıt: " + m.kanit + "\n";
             rapor += "\n== ANTİ-ANALİZ ==\n";
             for (const auto& b : aa.bulgular)

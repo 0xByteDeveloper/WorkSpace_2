@@ -44,6 +44,10 @@ struct FonksiyonAnalizi {
     int xchg_zinciri = 0;
     int sabit_dallanma = 0;        // sabit koşullu dal (opaque adayı)
     double junk_oran = 0.0;
+    // ── Faz-4.5 (denetim B5): sınır doğruluğu + çağrı grafiği ─────────────
+    bool pdata_sinir = false;      // .pdata RUNTIME_FUNCTION'dan kesin sınır
+    bool belirsiz_sinir = false;   // ret/dolgu doğrulaması yapılamadı
+    std::vector<uint32_t> cagrilar;  // iç çağrı hedefleri (call-graph kenarı)
     // sınıflandırma
     std::string sinif = "native";  // native|mutation-aday|virtualization|ultra-aday
     std::string gerekce;
@@ -59,6 +63,11 @@ struct FunctionAnalyzerRapor {
     std::map<std::string, int> sinif_dagilimi;
     int toplam_talimat = 0;
     int toplam_junk = 0;
+    // ── Faz-4.5: toplam ölçümler ──────────────────────────────────────────
+    int toplam_sabit_dallanma = 0;
+    int belirsiz_sinir_sayisi = 0;
+    int pdata_sinir_sayisi = 0;
+    int cagri_kenari = 0;
     std::vector<std::string> ozet_satirlari;
     bool zydis_hazir = false;
     std::string sinir;             // dürüstlük notu (sınır keşfi yöntemi)

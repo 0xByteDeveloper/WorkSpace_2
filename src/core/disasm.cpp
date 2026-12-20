@@ -64,6 +64,11 @@ void talimat_siniflandir(ZydisDecoder& dec, const uint8_t* veri,
             sizeof(tampon), va, ZYAN_NULL))) {
         out.metin = tampon;
     }
+    // Faz-4.5 (denetim B1.1 kalanı): mnemonik alanı doldurulur —
+    // talimat-aile taramaları (sabit-dallanma deseni, jmp/kuyruk-dal
+    // ayrımı) metin ayrıştırmadan güvenilir yapılır.
+    const char* mn = ZydisMnemonicGetString(ins.mnemonic);
+    if (mn) out.mnemonik = mn;
 
     switch (ins.mnemonic) {
         case ZYDIS_MNEMONIC_CPUID: out.cpuid_mi = true; break;

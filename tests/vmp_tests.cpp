@@ -1725,6 +1725,141 @@ static void test_faz4_livestep() {
 }
 
 
+
+// ── 19) FAZ-4.5 — FunctionAnalyzer sınır/CFG doğruluğu + koruma 5-durum ────
+static void test_faz45_fonksiyon(const std::string& kok, const KB& kb) {
+    printf("[faz45-fonksiyon]\n");
+    namespace fs = std::filesystem;
+    // a) sentetik .text: sabit-dallanma adayı + iç çağrı + ret/dolgu sınırı
+    {
+        Bytes pe_b = sentetik_pe_uret(0x200, 0x1000, {});
+        uint8_t* t = pe_b.data() + 0x400;
+        memset(t, 0xCC, 0x200);   // dolgu tabanı
+        size_t o = 0;
+        auto yaz = [&](std::initializer_list<uint8_t> d) {
+            for (uint8_t b : d) t[o++] = b;
+        };
+        // func1 @0x1000 (EP — başlangıç kaynağı)
+        yaz({0x31, 0xC0});                    // xor eax, eax
+        yaz({0x74, 0x00});                    // jz +0 (sabit-dallanma adayı)
+        yaz({0xE8, 0x17, 0x00, 0x00, 0x00});  // call func2 (0x1009→0x1020)
+        yaz({0xC3});                          // ret
+        o = 0x20;                             // func2 @0x1020 (e8 hedefi)
+        yaz({0x55, 0x8B, 0xEC});              // push ebp; mov ebp,esp
+        yaz({0x5D});                          // pop ebp
+        yaz({0xC3});                          // ret
+        PE32 pe(pe_b);
+        auto r = fonksiyon_analizi(pe, kb, {});
+        KONTROL(r.fonksiyon_sayisi >= 2, "iki fonksiyon envantere girdi");
+        const FonksiyonAnalizi *f1 = nullptr, *f2 = nullptr;
+        for (const auto& fa : r.fonksiyonlar) {
+            if (fa.bas_va == 0x1000) f1 = &fa;
+            if (fa.bas_va == 0x1020) f2 = &fa;
+        }
+        KONTROL(f1 && f2, "func1@0x1000 (EP) + func2@0x1020 (e8 hedefi)");
+        if (f1) {
+            KONTROL(f1->sabit_dallanma == 1,
+                    "sabit-dallanma: 'xor eax,eax; jz' deseni 1 aday sayıldı");
+            KONTROL(f1->cagrilar.size() == 1 && f1->cagrilar[0] == 0x1020,
+                    "çağrı grafiği kenarı: func1 → func2 kaydedildi");
+            KONTROL(!f1->belirsiz_sinir,
+                    "ret + 0xCC dolgu → sınır DOĞRULANDI (belirsiz değil)");
+        }
+        if (f2) KONTROL(!f2->belirsiz_sinir, "func2 sınırı doğrulandı");
+        KONTROL(r.cagri_kenari >= 1 && r.toplam_sabit_dallanma >= 1,
+                "rapor ölçümleri: çağrı kenarı + sabit-dallanma toplamı");
+    }
+    // b) x64 .pdata kesin sınırı (RUNTIME_FUNCTION)
+    {
+        Bytes f;
+        f.insert(f.end(), 0x40, 0);
+        f[0] = 'M'; f[1] = 'Z';
+        uint32_t lfa = 0x40;
+        memcpy(f.data() + 0x3c, &lfa, 4);
+        f.push_back('P'); f.push_back('E'); f.push_back(0); f.push_back(0);
+        auto e16 = [&](uint16_t v) {
+            uint8_t b[2]; memcpy(b, &v, 2); f.insert(f.end(), b, b + 2);
+        };
+        auto e32 = [&](uint32_t v) {
+            uint8_t b[4]; memcpy(b, &v, 4); f.insert(f.end(), b, b + 4);
+        };
+        e16(0x8664); e16(2); e32(0); e32(0); e32(0); e16(0xF0); e16(0x0022);
+        size_t opt = f.size();
+        f.resize(opt + 0xF0, 0);
+        uint16_t sih = 0x20B;
+        memcpy(f.data() + opt, &sih, 2);
+        uint32_t ep = 0x1000;
+        memcpy(f.data() + opt + 16, &ep, 4);
+        uint64_t base = 0x140000000ULL;
+        memcpy(f.data() + opt + 24, &base, 8);
+        // DD[3] (.pdata): rva 0x3000, boyut 12 (1 RUNTIME_FUNCTION)
+        memcpy(f.data() + opt + 112 + 3 * 8, "\x00\x30\x00\x00", 4);
+        memcpy(f.data() + opt + 112 + 3 * 8 + 4, "\x0c\x00\x00\x00", 4);
+        auto bol = [&](const char* ad, uint32_t vsz, uint32_t va,
+                       uint32_t rsz, uint32_t ham) {
+            size_t q = f.size(); f.resize(q + 40, 0);
+            memcpy(f.data() + q, ad, strlen(ad));
+            memcpy(f.data() + q + 8, &vsz, 4);
+            memcpy(f.data() + q + 12, &va, 4);
+            memcpy(f.data() + q + 16, &rsz, 4);
+            memcpy(f.data() + q + 20, &ham, 4);
+        };
+        bol(".text", 0x200, 0x1000, 0x200, 0x400);
+        bol(".pdata", 0x100, 0x3000, 0x100, 0x600);
+        f.resize(0x800, 0xCC);
+        // .text @0x400: xor rax,rax; ret (x64) — 4 bayt + dolgu
+        memcpy(f.data() + 0x400, "\x48\x31\xC0\xC3", 4);
+        // .pdata @0x600: RUNTIME_FUNCTION {Begin=0x1000, End=0x1004, UI=0}
+        memcpy(f.data() + 0x600, "\x00\x10\x00\x00", 4);
+        memcpy(f.data() + 0x604, "\x04\x10\x00\x00", 4);
+        memcpy(f.data() + 0x608, "\x00\x00\x00\x00", 4);
+        PE32 pe(f);
+        KONTROL(pe.x64, "x64 PE kuruldu");
+        auto r = fonksiyon_analizi(pe, kb, {});
+        const FonksiyonAnalizi* fp = nullptr;
+        for (const auto& fa : r.fonksiyonlar)
+            if (fa.bas_va == 0x1000) fp = &fa;
+        KONTROL(fp && fp->pdata_sinir && fp->son_va == 0x1004,
+                ".pdata RUNTIME_FUNCTION kesin sınırı: [0x1000, 0x1004) — "
+                "belirsizlik YOK");
+        KONTROL(r.pdata_sinir_sayisi == 1,
+                "raporda pdata sınır sayacı 1");
+    }
+    // c) koruma menüsü: her satır 5 kanonik durumdan birini taşır (MOB)
+    {
+        std::string yol = kok + "/tests/fixtures/metin2-mobware-v3.dll";
+        if (fs::exists(yol)) {
+            auto v = dosya_oku(yol);
+            PE32 pe(*v);
+            KorumaRapor kr = koruma_analizi(pe, kb);
+            KONTROL(!kr.menu.empty(), "menü üretildi");
+            bool hepsi_stulu = true, confirmed_var = false,
+                 static_aday_var = false, historical_var = false,
+                 unknown_var = false, envanter_var = false;
+            for (const auto& m : kr.menu) {
+                if (m.statu != "Confirmed" && m.statu != "Static candidate" &&
+                    m.statu != "Historical fixture evidence" &&
+                    m.statu != "Unknown" && m.statu != "Not detected")
+                    hepsi_stulu = false;
+                if (m.statu == "Confirmed") confirmed_var = true;
+                if (m.statu == "Static candidate") static_aday_var = true;
+                if (m.statu == "Historical fixture evidence") historical_var = true;
+                if (m.statu == "Unknown") unknown_var = true;
+                if (m.anahtar == "Function Inventory") envanter_var = true;
+            }
+            KONTROL(hepsi_stulu,
+                    "menü: her satır 5 kanonik durumdan birini taşıyor");
+            KONTROL(confirmed_var && static_aday_var && historical_var &&
+                        unknown_var,
+                    "menü: Confirmed + Static candidate + Historical + "
+                    "Unknown durumları MOB'da birlikte görüldü");
+            KONTROL(envanter_var,
+                    "menü↔FunctionAnalyzer bağlantısı: Function Inventory "
+                    "satırı menüde (eski kod hiç çağırmıyordu)");
+        }
+    }
+}
+
 // ── 17) FAZ-4.5 — livestep: stdcall stack-dengesi + duruş tanısı +
 //         gerçek export/Ldr + IAT bağlama + x64 dürüst red ─────────────────
 static void test_faz45_livestep() {
@@ -1998,6 +2133,7 @@ int main(int argc, char** argv) {
         test_faz4_livestep();
         test_faz45_livestep();
         test_faz45_layer_kuyruk(kok, kb);
+        test_faz45_fonksiyon(kok, kb);
         entegrasyon(kok, kb);
     } catch (const KBHata& e) {
         KONTROL(false, e.what());

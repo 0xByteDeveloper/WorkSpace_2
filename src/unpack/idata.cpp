@@ -110,10 +110,10 @@ std::pair<Bytes, int> k_kuyruk_duzelt(const Bytes& k0,
 std::map<uint32_t, int> yuva_tara_text(const Bytes& fu_veri, const PE32& fu_pe,
                                        uint32_t iat_lo, uint32_t iat_hi) {
     std::map<uint32_t, int> yuvalar;
-    uint32_t e;
-    memcpy(&e, fu_veri.data() + 0x3c, 4);
-    uint32_t image_base;
-    memcpy(&image_base, fu_veri.data() + e + 24 + 28, 4);
+    // Tier-0 (denetim): elle opt+28 (ImageBase) okuma yerine merkezi
+    // mimari-farkındalıklı alan — PE32+'ta opt+28 YÜKSEK dword'dur (yanlış
+    // değer üretir); goruntu_tabani64 her iki mimaride doğru tabanı taşır.
+    const uint32_t image_base = uint32_t(fu_pe.goruntu_tabani64);
     const Bolum* mt = fu_pe.metin_bolumu();
     if (!mt) return yuvalar;
     const uint8_t* text = fu_veri.data() + mt->ham;
@@ -527,13 +527,12 @@ IdataRapor idata_asamasi(const PE32& pak_pe, const Bytes& pak_veri,
 
     // 5) TLS + DD düzeltmeleri (Y471/Y472)
     {
-        uint32_t e;
-        memcpy(&e, veri.data() + 0x3c, 4);
         // Faz-4.5 (denetim B2): DD tabanı mimariden gelir (PE32: opt+96,
         // PE32+: opt+112) - elle sabit yerine çözülmüş başlık alanları.
         uint32_t dd = fu_pe.opt_ofset + (fu_pe.x64 ? 112u : 96u);
-        uint32_t image_base;
-        memcpy(&image_base, veri.data() + e + 24 + 28, 4);
+        // Tier-0 (denetim): elle opt+28 yerine merkezi mimari-farkındalıklı
+        // alan (PE32+'ta opt+28 yüksek dword'dur).
+        const uint32_t image_base = uint32_t(fu_pe.goruntu_tabani64);
         const Bolum* tls_bolum = fu_pe.bolum(".tls");
         uint32_t tls_rva, tls_boy;
         memcpy(&tls_rva, veri.data() + dd + 9 * 8, 4);

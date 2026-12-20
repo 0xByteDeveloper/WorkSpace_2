@@ -1962,6 +1962,12 @@ static void test_faz45_livestep() {
         KONTROL(pe_sig[0] == 'P' && pe_sig[1] == 'E',
                 "sahte modül gerçek PE imzası taşır");
         uint32_t opt = k32 + lfanew + 24;
+        // Tier-0 (denetim livestep-1): NumberOfRvaAndSizes — sıkı PE export
+        // okuyucu bu alanı 0 görürse DD dizisini tamamen atlıyordu.
+        uint32_t nrva = 0;
+        motor.bellek_oku(opt + 92, &nrva, 4);
+        KONTROL(nrva == 16,
+                "sahte modül NumberOfRvaAndSizes=16 yazar (0 = DD atlanır)");
         uint32_t dd0_rva = 0, dd0_boyut = 0;
         motor.bellek_oku(opt + 96, &dd0_rva, 4);    // PE32 DD[0]
         motor.bellek_oku(opt + 100, &dd0_boyut, 4);

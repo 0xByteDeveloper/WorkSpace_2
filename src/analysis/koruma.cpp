@@ -486,26 +486,28 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
     // fonksiyon analizini hiç çağırmıyordu (mutation/ultra aday sayıları
     // menüde görünmüyordu). Sınıflandırma SEZGİSEL → 'Static candidate'
     // (kesin koruma türü gibi sunulmaz — ChatGPT uyarısı).
+    // Tier-0: fonk/fonk_kosuldu HARİÇE taşındı — Compilation Types satırı
+    // da (aşağıda) aynı ölçümü 'mutation'/'ultra' kanıtı olarak kullanır.
+    FunctionAnalyzerRapor fonk;
+    bool fonk_kosuldu = false;
     {
-        FunctionAnalyzerRapor fonk;
-        bool fonk_kosuldu = false;
-        {
-            std::map<uint32_t, Bytes> akislar;
-            if (t.packed_mi()) {
-                try {
-                    LzmaDetay dtmp;
-                    akislar = lzma_asamasi(pe, kb, dtmp);
-                } catch (const HataRaporu&) {
-                    akislar.clear();
-                }
-            }
+        std::map<uint32_t, Bytes> akislar;
+        if (t.packed_mi()) {
             try {
-                fonk = fonksiyon_analizi(pe, kb, akislar);
-                fonk_kosuldu = fonk.fonksiyon_sayisi > 0;
-            } catch (...) {
-                fonk_kosuldu = false;
+                LzmaDetay dtmp;
+                akislar = lzma_asamasi(pe, kb, dtmp);
+            } catch (const HataRaporu&) {
+                akislar.clear();
             }
         }
+        try {
+            fonk = fonksiyon_analizi(pe, kb, akislar);
+            fonk_kosuldu = fonk.fonksiyon_sayisi > 0;
+        } catch (...) {
+            fonk_kosuldu = false;
+        }
+    }
+    {
         std::string deger, kanit;
         if (fonk_kosuldu) {
             std::string dagilim;
@@ -527,11 +529,29 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
     {
         // Compilation Types: ölçülmüş kanıt (ct-etiketli SDK işaretleri ∪
         // tohum dispatch siteleri). Eski kod model açıklamasını sabit basıyordu.
+        // Tier-0 (denetim): FunctionAnalyzer 'mutation-aday'/'ultra-aday'
+        // bulguları ARTIK bu satıra da 'Static candidate' kanıtı olarak
+        // akıyor — Function Inventory ile aynı ölçüm, tek kaynak.
         std::set<std::string> ct_kanit;
         for (const auto& s : r.sdk_isaretleri)
             if (s.statu == "statik-bulundu" && !s.ct.empty())
                 ct_kanit.insert(s.ct);
         if (th.site_sayisi > 0) ct_kanit.insert("virtualization");
+        std::string fonk_notu;
+        if (fonk_kosuldu) {
+            auto m_it = fonk.sinif_dagilimi.find("mutation-aday");
+            auto u_it = fonk.sinif_dagilimi.find("ultra-aday");
+            if (m_it != fonk.sinif_dagilimi.end() && m_it->second > 0) {
+                ct_kanit.insert("mutation");
+                fonk_notu += " · FunctionAnalyzer mutation-aday " +
+                             std::to_string(m_it->second);
+            }
+            if (u_it != fonk.sinif_dagilimi.end() && u_it->second > 0) {
+                ct_kanit.insert("ultra (mutation)");
+                fonk_notu += " · FunctionAnalyzer ultra-aday " +
+                             std::to_string(u_it->second);
+            }
+        }
         std::string deger, kanit;
         if (!ct_kanit.empty()) {
             std::string liste;
@@ -539,7 +559,8 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
                 liste += (liste.empty() ? "" : ", ") + c;
             deger = liste;
             kanit = std::to_string(th.site_sayisi) +
-                    " VM dispatch sitesi (tohum) + statik SDK ct işaretleri";
+                    " VM dispatch sitesi (tohum) + statik SDK ct işaretleri" +
+                    fonk_notu;
         } else {
             deger = "Kanıt yok";
             kanit = "ct-etiketli SDK işareti ve VM dispatch sitesi bulunamadı "

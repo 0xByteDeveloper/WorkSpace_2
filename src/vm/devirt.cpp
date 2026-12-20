@@ -9,13 +9,8 @@
 
 namespace vmp {
 
-static uint32_t image_base_oku(const Bytes& veri) {
-    uint32_t pe_off;
-    memcpy(&pe_off, veri.data() + 0x3c, 4);
-    uint32_t base;
-    memcpy(&base, veri.data() + pe_off + 0x18 + 0x1c, 4);
-    return base;
-}
+// Tier-0 (denetim): eski elle opt+0x18+0x1c (ImageBase) okuma KALDIRILDI —
+// PE32+'ta opt+28 yüksek dword'dur; merkezi PE32::goruntu_tabani64 kullanılır.
 
 std::map<uint32_t, std::string> iat_slot_tablosu(const PE32& orj_pe) {
     std::map<uint32_t, std::string> sonuc;
@@ -111,7 +106,9 @@ std::pair<std::vector<Kocan>, KocanOzet> kocan_envanteri(const Bytes& text_p,
                                                           const PE32& pak_pe) {
     std::vector<Kocan> kocanlar;
     KocanOzet ozet;
-    uint32_t IB = image_base_oku(orj_pe.veri);
+    // Tier-0: merkezi mimari-farkındalıklı ImageBase (x64: tam değer,
+    // x86: opt+28) — elle opt+28 okuma PE32+'ta yanlış sonuç veriyordu.
+    const uint32_t IB = uint32_t(orj_pe.goruntu_tabani64);
     auto IAT = iat_slot_tablosu(orj_pe);
     // Python kocan_envanteri kuralı: İLK vsz>=0x100000 bölümü (bölüm-tablosu
     // sırası — IMGUIM'de .Okv, '.]9M'den önce gelir; max-VA yanlış seçerdi)

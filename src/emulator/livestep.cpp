@@ -425,6 +425,9 @@ void LivestepMotor::shim_katmani_kur(const PE32& pe) {
         w32(36, 0x200);                // FileAlignment
         w32(56, 0x10000);              // SizeOfImage
         w32(60, 0x200);                // SizeOfHeaders
+        w32(92, 16);                   // NumberOfRvaAndSizes=16 — Tier-0:
+                                      // sıkı PE export okuyucu 0 görüp
+                                      // DataDirectory dizisini ATLIYORDU
         w32(96, EXPORT_RVA);           // DD[0].rva  ← gerçek export dizini
         w32(100, 40 + uint32_t(n) * 10);  // DD[0].boyut (yaklaşık üst sınır)
         ust.insert(ust.end(), opt.begin(), opt.end());

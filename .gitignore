@@ -15,3 +15,5 @@ compile_commands.json
 *.log
 /tmp/
 build-asan/
+*.lift*
+ImguimDemo.vmp.exe.lift*

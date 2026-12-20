@@ -2219,6 +2219,10 @@ int tier_a_kalan();
 void tier_s_testleri(const std::string& kok);
 int tier_s_gecen();
 int tier_s_kalan();
+// Tier-SSS + GOD-SSS köprüsü (tests/tier_sss_tests.cpp)
+void tier_sss_testleri();
+int tier_sss_gecen();
+int tier_sss_kalan();
 
 int main(int argc, char** argv) {
     std::string kok = argc > 1 ? argv[1] : ".";
@@ -2271,6 +2275,11 @@ int main(int argc, char** argv) {
         } catch (const KBHata&) {
             KONTROL(false, "tier-s: knowledge yükleme hatası");
         }
+        // Tier-SSS + GOD-SSS (BijectiveChain + string + MutationCleaner +
+        // VM lifter + VerificationEngine)
+        tier_sss_testleri();
+        gecen += tier_sss_gecen();
+        kalan += tier_sss_kalan();
         entegrasyon(kok, kb);
     } catch (const KBHata& e) {
         KONTROL(false, e.what());

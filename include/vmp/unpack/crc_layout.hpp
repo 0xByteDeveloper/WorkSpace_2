@@ -20,7 +20,7 @@
 
 namespace vmp {
 
-struct CrcKayit {
+struct CrcKaydi {
     uint32_t start = 0;     // kapsam başlangıcı (disk: dosya ofseti)
     uint32_t length = 0;    // kapsam uzunluğu
     uint32_t expected = 0;  // çözülen beklenen CRC
@@ -29,7 +29,7 @@ struct CrcKayit {
 struct CrcAralikTablosu {
     size_t rva = 0;         // tablonun görüntü içi RVA'sı
     bool disk = false;      // disk-tablosu mu (ham dosyadan doğrulanır)
-    std::vector<CrcKayit> kayitlar;
+    std::vector<CrcKaydi> kayitlar;
 };
 
 struct CrcYerlesim {

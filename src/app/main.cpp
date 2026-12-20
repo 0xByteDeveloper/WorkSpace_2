@@ -12,6 +12,11 @@
 #include "vmp/analysis/tespit.hpp"
 #include "vmp/analysis/vmp_profiler.hpp"
 #include "vmp/pe/startup_layout.hpp"
+#include "vmp/vm/vm_lifter.hpp"
+#include "vmp/vm/xfers.hpp"
+#include "vmp/diagnostics/verification.hpp"
+#include "vmp/unpack/crc_layout.hpp"
+#include "vmp/analysis/mutation_cleaner.hpp"
 #include "vmp/core/hexutil.hpp"
 #include "vmp/core/kb.hpp"
 #include "vmp/diagnostics/boru.hpp"
@@ -576,6 +581,122 @@ static int komut_referanssiz(int argc, char** argv) {
 }
 
 // ── Faz-3: fonksiyon analizi — envanter + CFG + sınıflandırma ──────────────
+// ── Tier-GOD-SSS: lift — VM instance keşfi + semantik IR lifting ─────────
+static int komut_lift(int argc, char** argv) {
+    std::string dosya;
+    int maks_op = 256;
+    for (int i = 2; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--max-ops" && i + 1 < argc) maks_op = atoi(argv[++i]);
+        else if (dosya.empty()) dosya = a;
+    }
+    if (dosya.empty()) {
+        fprintf(stderr, "kullanım: lift <dosya> [--max-ops N]\n");
+        return 2;
+    }
+    try {
+        auto veri_opt = vmp::dosya_oku(dosya);
+        if (!veri_opt) {
+            fprintf(stderr, "hata: dosya okunamadı\n");
+            return 1;
+        }
+        vmp::PE32 pe(*veri_opt);
+        // bellek haritası: bölümler RVA-keyed + (paketliyse) LZMA decode
+        // akışları — vmenter'lar decode .text içinde yaşar
+        std::map<uint32_t, vmp::Bytes> harita;
+        std::vector<std::pair<uint32_t, uint32_t>> vm_araliklari;
+        for (const auto& b : pe.bolumler) {
+            vmp::Bytes icerik = pe.bolum_icerigi(b);
+            if (!icerik.empty()) harita[b.va] = std::move(icerik);
+            if ((b.vsz >= 0x100000 && b.rsz == 0) ||
+                b.ad.rfind(".vmp", 0) == 0)
+                vm_araliklari.push_back({b.va, b.va + std::max(b.vsz, b.rsz)});
+        }
+        try {
+            vmp::KB kb = vmp::KB::yukle("knowledge");
+            vmp::LzmaDetay detay;
+            auto akislar = vmp::lzma_asamasi(pe, kb, detay);
+            for (const auto& [dst, icerik] : akislar)
+                harita[dst] = icerik;  // decode katmanını da tara
+            printf("decode akışı: %zu katman haritaya eklendi\n",
+                   akislar.size());
+        } catch (const std::exception&) {
+            printf("decode akışı: yok (paketlenmemiş ya da çözülemedi)\n");
+        }
+        vmp::VmLifterRapor r =
+            vmp::vm_lifter_calistir(pe, harita, vm_araliklari);
+        printf("lift — VM instance keşfi + semantik IR\n");
+        printf("girdi: %s\n", dosya.c_str());
+        printf("vmenter adayı: %d (%d VIP-kanıtlı)\n", r.vmenter_aday,
+               r.kanitli_vmenter);
+        for (const auto& f2 : r.fonksiyonlar)
+            printf("  VM @%s: %d çözülen · %d bilinmeyen handler · %s\n",
+                   vmp::hex0x(f2.baglam.giris_rva).c_str(),
+                   f2.cozulen_handler, f2.bilinmeyen_handler,
+                   f2.tam_cozumlu ? "TAM" : "kısmi (dürüst)");
+        printf("\n%s\n", r.vasm.c_str());
+        // dosya çıktıları
+        std::string taban = dosya + ".lift";
+        vmp::dosya_yaz(taban + ".vasm",
+                       vmp::Bytes(r.vasm.begin(), r.vasm.end()));
+        vmp::dosya_yaz(taban + "_native.c",
+                       vmp::Bytes(r.pseudo_c.begin(), r.pseudo_c.end()));
+        vmp::dosya_yaz(taban + "_vip_trace.txt",
+                       vmp::Bytes(r.vip_trace.begin(), r.vip_trace.end()));
+        vmp::dosya_yaz(taban + "_cfg.json",
+                       vmp::Bytes(r.cfg_json.begin(), r.cfg_json.end()));
+        printf("çıktı: %s.vasm + _native.c + _vip_trace.txt + _cfg.json\n",
+               taban.c_str());
+        printf("etiket: MOCKED_EMULATION · kanıt zincirli\n");
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "hata: %s\n", e.what());
+        return 1;
+    }
+}
+
+// ── Tier-GOD-SSS: verify — kapalı döngü doğrulama ─────────────────────────
+static int komut_verify(int argc, char** argv) {
+    std::string dosya;
+    uint32_t butce = 2'000'000;
+    for (int i = 2; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--butce" && i + 1 < argc) butce = uint32_t(atoll(argv[++i]));
+        else if (dosya.empty()) dosya = a;
+    }
+    if (dosya.empty()) {
+        fprintf(stderr, "kullanım: verify <dosya> [--butce N]\n");
+        return 2;
+    }
+    auto veri_opt = vmp::dosya_oku(dosya);
+    if (!veri_opt) {
+        fprintf(stderr, "hata: dosya okunamadı\n");
+        return 1;
+    }
+    vmp::VerificationRapor r = vmp::verify_pe(*veri_opt, butce);
+    printf("verify — kapalı döngü doğrulama\n");
+    printf("girdi: %s\n", dosya.c_str());
+    printf("KARAR: %s\n", r.karar.c_str());
+    printf("yapısal: %s · bölüm %d · import API %d · TLS %s\n",
+           r.yapisal.gecerli ? "geçti" : "hata", r.yapisal.bolum_sayisi,
+           r.yapisal.iat_api_sayisi,
+           r.yapisal.tls_dogrulandi ? "doğrulandı" : "reddedildi");
+    for (const auto& h : r.yapisal.hatalar)
+        printf("  yapısal hata: %s\n", h.c_str());
+    if (r.calisma.kosulabildi) {
+        printf("çalışma: %llu talimat · %d API türü · IAT yuvası %d\n",
+               (unsigned long long)r.calisma.talimat_sayisi,
+               r.calisma.api_cagri_turu, r.calisma.iat_slot_sayisi);
+        for (const auto& [ad, adet] : r.calisma.api_cagrilari)
+            printf("  API %s ×%d\n", ad.c_str(), adet);
+        printf("duruş: %s\n", r.calisma.durma_nedeni.c_str());
+    } else {
+        printf("çalışma: %s\n", r.calisma.notlar.c_str());
+    }
+    printf("etiket: %s\n", r.etiket.c_str());
+    return r.basarili ? 0 : 1;
+}
+
 static int komut_fonksiyon(int argc, char** argv) {
     std::string dosya;
     for (int i = 2; i < argc; ++i)
@@ -627,6 +748,8 @@ int main(int argc, char** argv) {
     if (komut == "analyze") return komut_analyze(argc, argv);
     if (komut == "referanssiz-devirt") return komut_referanssiz(argc, argv);
     if (komut == "fonksiyon") return komut_fonksiyon(argc, argv);
+    if (komut == "lift") return komut_lift(argc, argv);
+    if (komut == "verify") return komut_verify(argc, argv);
     if (komut == "matris") return komut_matris(argc, argv);
     if (komut == "kozcrc") return komut_kozcrc(argc, argv);
     if (komut == "delta-k") return komut_delta_k();

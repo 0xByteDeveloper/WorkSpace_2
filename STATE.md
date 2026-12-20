@@ -1,9 +1,46 @@
 # STATE — Kaldığın Yerden Eksiksiz Devam Noktası
 
-**Son güncelleme:** 20.12.2026 · TIER-A oturumu (Tier-0 + Tier A tamam) · **Repo:** WorkSpace_2 (tek kanonik C++ ağacı)
-**Durum:** Tier-0 (3 bug) + TIER-A (vmp_profiler + ConstantStack + CrcLayout + NativeCrc + StartupLayout) TAMAM · **300/300 test** · Tier S açık
+**Son güncelleme:** 20.12.2026 · GOD SSS-TIER oturumu (Tier-0 → A → S → SSS → GOD SSS TAMAM) · **Repo:** WorkSpace_2 (tek kanonik C++ ağacı)
+**Durum:** rakip-AI ULTIMATE ROADMAP'inin 5 kademesi de tamamlandı · **404/404 test** · vmp_tool: analyze/lift/verify/unpack/referanssiz-devirt/fonksiyon/matris/kozcrc/delta-k/loader-meta/info/livestep-durum/selftest
 
 ---
+
+## TIER YOLCULUĞU (749f625 B+ → GOD SSS)
+
+| Commit | Tier | İş | Test |
+|---|---|---|---|
+| e68504c | **Tier-0** | 3 kritik hata: NumberOfRvaAndSizes=16 · opt+28→goruntu_tabani64 · Compilation Types↔FunctionAnalyzer | 236/236 |
+| 3cc33d8 | **TIER-A** | vmp_profiler (KozDbg motor desenleri 3.3.1-3.12.0: Clustered/Scattered/Api + range-decoder + WOW64 + TF-tuzağı + TitanHide + DbgUiRemoteBreakin; KozVM CPUID store-slice + 8-vendor firmware) · SabitYigin/ConstantStack (Zydis yapılandırılmış operandlar; kısmi yazmaç, alias, tam bayrak modeli, opaque predicate) · CrcLayout (PE-çapalı dinamik keşif + GF(2) geri-yürüyüş + awaitingImage) · NativeCrc (maskeli tablo + x86/x64 döngü kanıtı) · StartupLayout (katı TLS) · disasm op[2] (boyut BİT cinsinden — hata düzeltildi) · CLI analyze sürüm profili | 300/300 |
+| 6180175 | **TIER-S 1/2** | find_v39 şifreli PACKER_INFO (ROL32 anahtar, LZMA sondası) + çoklu props (stok 64MB + dosya-içi 5D) · x64 OEP motoru (scrt_seh64/dll_crt64/stub64 skorlama + jmp-zinciri) · LiveStep x64 (GS-TEB, Ldr64 5 modül, ApiSetMap v6 sentetik, SYSCALL/CPUID/RDTSC kancaları, x64 fastcall shim, 8-bayt IAT) | 338/338 |
+| f5e681b | **TIER-S 2/2** | find_xfers (CFG kökleri EP/export/.pdata/TLS + örtüşme reddi + doğrusal yedek) · StubEmulator (Unicorn write-rollback 768 sınır; VM-çıkış kancasıyla k_vm_call/k_vm_jmp sınıflama) · referanssız .iat inşası + FF15/FF25/8B yama · strip-vmp | 363/363 |
+| (bu) | **TIER-SSS** | BijectiveChain (XOR/ADD/SUB/ROL/ROR/INC/DEC/NOT/NEG/BSWAP/IMUL_ODD; Newton mod-ters 2^k — Öklid 2^64 taşma düzeltmesi; otomatik f⁻¹ + vektör doğrulama) · evrensel string motoru (otomatik CYCLE keşfi P∈{4,8,16,32} null-faz analizi; STRING_DIRECTORY XOR-şema tarayıcı + bindirme-yasak kiremit kanıtı) · MutationCleaner (junk/dead-store/opaque/jump-threading/MBA — 5-tur sabit nokta) | 386/386 |
+| (bu) | **TIER-GOD-SSS** | vm_lifter (scan_vmenters: pushfq/push-imm/push-reg + call/jmp→VM; VIP/VSP sezgisi; handler_lifetle semantik kurallarla V_* IR; VirtualCFG çift-hedef; vasm/Pseudo-C/vip_trace/cfg.json) · VerificationEngine (--verify: yapısal PE+IAT+TLS doğrulama + LiveStep OEP koşusu ölçümü + dürüst duruş tanısı) · CLI lift/verify · IMGUIM canlı: 291 vmenter (181 VIP-kanıtlı) | **404/404** |
+
+**Kabul kapıları:** Tier-A %100 ✓ · Tier-S (find_v39 sentetik paket + x64 LiveStep + xfers/stub/.iat sentetik zincir) ✓ · Tier-SSS (BijectiveChain ters-uyuşma + otomatik CYCLE P=8/16 + STRING_DIRECTORY + mutation temizleme) ✓ · Tier-GOD-SSS (vmenter keşfi + IR lifting + CFG üretimi + kapalı döngü verify) ✓
+
+## Kritik dersler (bu oturum)
+
+1. **Zydis `operand.size` BİT cinsindendir** — bayt sanmak tüm operand-genişliği kontrollerini sessizce bozar (Tier-A'nın en derin bug'ı).
+2. **std::array<string,N> satır başları**: kısa satırlar başlatılmamış (nullptr) kalır → çökme; satır sonlarına boş dizgi ekle.
+3. **KONTROL makrosu vararg değildir** — ekstra argüman %d'ye düşer (UB).
+4. **SIB kodlama**: [ecx*4+disp32] → SIB=0x8D (0x86 = [esi+eax*4]).
+5. **x64 kayıt aileleri (rax..rsp)** aile tablosuna kök olarak girmezse zincir sessizce boşa düşer.
+6. **Unicorn bellek haritaları çakışırsa** uc_mem_map sessizce başarısız olur — bölge seçiminde sayfa aralıklarını denetle (ApiSetMap dersi).
+7. **Newton mod-ters** Öklid'den üstündür: 2^64 modülüsünde int64 taşması yok.
+8. **LZMA1 raw encoder** tam seçenek ister (lzma_lzma_preset + dict override); decoder kısmi seçenekle çalışır.
+9. **mov [moffs64], rax (A3)** x64'te 8-bayt moffs ister — SIB disp32 formunu kullan.
+10. **push tek görünür operandı op[0]'da taşır** (op[1]'te değil).
+
+## CLI yüzeyi (güncel — GOD SSS)
+
+```
+vmp_tool analyze <dosya> [--cikti-dizin out]   # katman + koruma + anti-analiz + SÜRÜM PROFİLİ + startup/TLS
+vmp_tool lift <dosya> [--max-ops N]            # vmenter keşfi + semantik IR + .vasm/_native.c/_vip_trace/_cfg.json
+vmp_tool verify <dosya> [--butce N]            # kapalı döngü: yapısal + LiveStep OEP koşusu (dürüst karar)
+vmp_tool unpack <dosya> [--stage ...] [--referans ...] [--oep-duzurt]
+vmp_tool referanssiz-devirt | fonksiyon | matris | kozcrc | delta-k | loader-meta | koruma | anti-analiz | info | livestep-durum | selftest
+```
+
 
 ## TIER-0 + TIER-A (bu oturum — commit e68504c → sonraki)
 

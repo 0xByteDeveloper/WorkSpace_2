@@ -1409,6 +1409,14 @@ static void test_faz2(const std::string& kok, const KB& kb) {
             auto anatomi = vm_stub_anatomi(pe, akislar, girisler);
             KONTROL(!anatomi.hata && anatomi.derin_imm_olculen > 0,
                     "stub anatomisi: derin imm ölçümü yapıldı");
+            // Faz-4.5 (denetim derin-imm) regresyon: TAM sayım. Eski kod
+            // benzersizliği yalnız ornek_sayisi=12'lik kesitten üretiyordu
+            // → 12/193 (yapay düşük). Python V474: 175/182 (oran 0.96);
+            // C++ TAM sayım: 191/193 (oran 0.99) — parite oran düzeyinde.
+            KONTROL(anatomi.derin_imm_olculen == 193 &&
+                        anatomi.derin_imm_benzersiz == 191,
+                    "derin-imm TAM benzersiz sayım: 191/193 (eski kod "
+                    "12/193 ölçüyordu — ornek vektörü kesiti bug'ı)");
             auto isim = dinamik_isim_kayitlari(pe, &akislar);
             KONTROL(isim.dll_adlari_benzersiz.size() == 18,
                     "dinamik isim IMGUIM: 18 benzersiz DLL (Python Ö57 "

@@ -173,6 +173,11 @@ StubAnatomi vm_stub_anatomi(const PE32& pak_pe,
         return r;
     }
     const Bytes& okv = it->second;
+    // Faz-4.5 (denetim derin-imm): benzersizlik ÖRNEK vektöründen değil,
+    // ölçülen TÜM imm'lerden hesaplanır. Eski kod yalnızca ornek_sayisi
+    // (12) ile kırpılmış r.ornekler üzerinden set kuruyordu → 12/193 gibi
+    // yapay düşük oran (Python V474 paritesi hedefi ~175/182).
+    std::set<uint32_t> tum_benzersiz_imm;
     for (const auto& g : girisler) {
         int64_t offt = int64_t(g.vm_rva) - int64_t(vm->va);
         if (offt < 0 || size_t(offt) + 8 > okv.size()) continue;
@@ -236,6 +241,7 @@ StubAnatomi vm_stub_anatomi(const PE32& pak_pe,
                 auto [imm, reg] = ilk_b8_imm(okv, vm->va, *t2);
                 if (imm) {
                     ++r.derin_imm_olculen;
+                    tum_benzersiz_imm.insert(*imm);  // TAM sayım (Faz-4.5)
                     if (int(r.ornekler.size()) < ornek_sayisi)
                         r.ornekler.push_back(
                             {g.vm_rva, *t1, *t2, yama, *imm, reg});
@@ -243,9 +249,9 @@ StubAnatomi vm_stub_anatomi(const PE32& pak_pe,
             }
         }
     }
-    std::set<uint32_t> benzersiz;
-    for (const auto& o : r.ornekler) benzersiz.insert(o.derin_imm);
-    r.derin_imm_benzersiz = int(benzersiz.size());
+    // Faz-4.5: TÜM ölçülen imm'lerden benzersizlik (eski kod burada
+    // r.ornekler'in 12 elemanlı kesiti üzerinden set kuruyordu).
+    r.derin_imm_benzersiz = int(tum_benzersiz_imm.size());
     r.derin_imm_benzersiz_orani =
         r.derin_imm_olculen
             ? double(int(double(r.derin_imm_benzersiz) /

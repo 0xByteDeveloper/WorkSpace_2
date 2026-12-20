@@ -17,6 +17,23 @@
 namespace vmp {
 namespace disasm {
 
+/// Yapılandırılmış operand (Tier-A: ConstantStack / CPUID-slice / CRC
+/// döngü kanıtlayıcıları metin ayrıştırmadan çalışır — Zydis'ten doğrudan).
+struct Operand {
+    enum class Tip { YOK, KAYIT, BELLEK, IMM } tip = Tip::YOK;
+    std::string kayit;          // kanonik kayıt adı ("eax", "r8d" ...)
+    // bellek operandı
+    std::string taban;          // bellek taban kaydı ("rsp", "rip", "")
+    std::string indeks;         // indeks kaydı
+    uint64_t olcek = 1;         // indeks ölçeği (1/2/4/8)
+    int64_t sapma = 0;          // yer değiştirme (disp) — RIP-göreli dahil
+    bool rip_goreli = false;    // rip+disp32
+    // anlık değer (imm)
+    bool imm_isaretli = false;  // işaret-uzatmalı imm
+    uint64_t imm = 0;           // imm değeri (işaretsiz gösterim)
+    unsigned bitler = 0;        // operand bit genişliği (8/16/32/64)
+};
+
 /// Çözülmüş tek talimat.
 struct Talimat {
     uint64_t va = 0;             // talimat adresi (verilen başlangıç + ilerleme)
@@ -37,6 +54,9 @@ struct Talimat {
     bool ret_mi = false;         // ret / ret imm16
     bool hedef_biliniyor = false;
     uint64_t hedef = 0;          // rel dal/cagri mutlak hedefi
+    // Tier-A yapılandırılmış operandlar: op[0]=hedef, op[1]=kaynak (varsa).
+    // BELLEK hedefli 'mov [rsp+8], imm' gibi formlarda op[0].tip=BELLEK olur.
+    Operand op[2];
 };
 
 /// Zydis derlemeye dahil mi? (false → geri dönüş modu)

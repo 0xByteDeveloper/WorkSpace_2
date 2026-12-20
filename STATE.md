@@ -1,9 +1,27 @@
 # STATE — Kaldığın Yerden Eksiksiz Devam Noktası
 
-**Son güncelleme:** 19.12.2026 · GOD SSS-TIER oturumu (Rapor 1 Faz 0-4 + Rapor 2 §6.2) · **Repo:** WorkSpace_2 (tek kanonik C++ ağacı)
-**Durum:** rakip-AI denetimindeki 5 somut hata + 2 gizli bug düzeltildi · Zydis + PE32+ + LayerEngine + emulatu + referanssız devirt + FunctionAnalyzer + livestep shim TAMAM (187/187 test) · Faz 5-10 açık
+**Son güncelleme:** 20.12.2026 · TIER-A oturumu (Tier-0 + Tier A tamam) · **Repo:** WorkSpace_2 (tek kanonik C++ ağacı)
+**Durum:** Tier-0 (3 bug) + TIER-A (vmp_profiler + ConstantStack + CrcLayout + NativeCrc + StartupLayout) TAMAM · **300/300 test** · Tier S açık
 
 ---
+
+## TIER-0 + TIER-A (bu oturum — commit e68504c → sonraki)
+
+| Commit | İş | Kanıt |
+|---|---|---|
+| e68504c | **Tier-0**: livestep NumberOfRvaAndSizes=16 (opt+92); idata/devirt elle opt+28 → merkezi goruntu_tabani64; koruma Compilation Types ↔ FunctionAnalyzer bağlama | 236/236 |
+| (bu oturum) | **TIER-A · vmp_profiler**: KozDbg motor parmak izleri (ClusteredSyscalls 3.6 ≥4-site ±0x400 · ScatteredSyscalls 3.8+ push/pushfq/call-rel32 devamlılık · Api 3.3.1-3.5.x dürüst çıkarım), range-decoder sayfası (81 F8+ 00 00 00 01 + 0F B6 + C1 /4 08 + jcc), WOW64 gate (EA .. 33 00), TF-tuzağı (9D 0F 31 90), TitanHide UTF-16, DbgUiRemoteBreakin; KozVM CPUID (0F A2) store-slice doğrulayıcı (sub r64,12 + 89 /r [rsp+{12,8,4,0}] 4-çıktı kanıtı — yalancı CPUID elenir), 8-vendor firmware zincir tarayıcısı (QEMU/Oracle/innotek/VirtualBox/Virtual Platform/VMware/Parallels/777777; 3.9.4+/3.10.1 prolog ayrımı) | 300/300 |
+| (bu oturum) | **TIER-A · SabitYigin (ConstantStack)**: Zydis yapılandırılmış operandlarla (Talimat.op[2]) temiz-oda port; kısmi yazmaç birleştirme, yığın bayt modeli + alias geçersizleştirme, add/sub/inc/dec/neg/shl/shr/rol/ror bayrak semantiği, mantık-op ZF/SF/CF tam modeli, xor/sub aynı-kayıt→0 kimliği (opaque predicate), jz/jnz/ja/jb/js/jo dal kararları, sabit-kaydırma imzası (sabit_kaydirma_isareti) | 300/300 |
+| (bu oturum) | **TIER-A · CrcLayout**: PE-çapalı dinamik CRC tablosu keşfi (sabit RVA/seed YOK): başlık çapası {1,CheckSum-1} / PE32'de {CheckSum+4,SecurityDir}, GF(2) geri-yürüyüş (gf2_rotl7_coz), tüm Disk/Image tabloları (12-bayt sarmal-ROL7-XOR kayıtları), paketli awaitingImage + unpackEndRva; PE32 + PE32+ | 300/300 |
+| (bu oturum) | **TIER-A · NativeCrc**: maskeli CRC32 tablosu (table[i]^mask==kanonik[i], 256 giriş) + x86 döngü-içi referans (mov r32,[idx*4+VA]) + x64 lea rip-göreli referans kanıtı; döngü kanıtı: bayt-okuma→xor indeks,durum→and 0xFF→tablo→shr 8→xor→xor mask→jnz + durum-koruma koşulları (SabitYigin bayrak kararlarıyla) | 300/300 |
+| (bu oturum) | **TIER-A · StartupLayout**: katı TLS/başlangıç doğrulama (EP yürütülebilirlikte, callback dizisi sonlandırılmış ≤64, callback≠EP, callback yürütülebilir-görüntüde) — PE32+PE32+ | 300/300 |
+| (bu oturum) | **disasm.cpp**: Talimat.op[2] yapılandırılmış operandlar (KAYIT/BELLEK/IMM; taban/indeks/ölçek/sapma/RIP-göreli/imm/bitler — Zydis'ten) — DÜZELTME: operand boyutu BİT cinsindendir (önceki *8 hatası) | 300/300 |
+| (bu oturum) | **CLI**: `vmp_tool analyze` → [VMP SÜRÜM PROFİLİ] + [STARTUP/TLS DOĞRULAMASI] bölümleri; MOB canlı: ScatteredSyscalls(3.8+) + WOW64-gate 10 konum + TF-tuzağı 2 konum + 158 CPUID (0 slice — x86 hedef, x64 deseni) ölçüldü | 300/300 |
+
+**Tier-A kabul kapısı (rakip-AI kriterleri):** ConstantStack birim testleri (partial reg · alias · opaque jump) ✓ · CrcLayout dinamik PE32/PE32+ keşfi + awaitingImage ✓ · NativeCrcDiscovery masked tablo + döngü kanıtı (x86+x64) ✓ · KozVM 8-vendor firmware + CPUID handler slice ✓ (+ yalancı-CPUID negatifi) · KozDbg 3.6/3.8+/3.10+ ayrımı ✓ · StartupLayout TLS testleri ✓ — **%100**
+
+**Kritik dersler (Tier-A):** (1) Zydis `operand.size` BİT cinsindendir — bayt sanma; (2) SIB base=101(mod00)=tabansız+disp32, base=100(mod00)=ESP tabanlı (test SIB'i 0x8D olmalıydı, 0x86=[esi+eax*4]); (3) x64 register aileleri (rax..rsp) aile tablosuna kök olarak girmezse kanıt zincirleri sessizce boşa düşer; (4) KONTROL makrosu vararg değildir — ekstra argüman %d'ye düşer (UB).
+
 
 ## FAZ 4.5 — ÜÇ-TARAF DENETİM DÜZELTMELERİ (ChatGPT+Gemini birleşik promptu)
 

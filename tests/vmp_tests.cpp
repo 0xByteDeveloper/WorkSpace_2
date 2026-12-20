@@ -2102,6 +2102,11 @@ static void test_faz45_livestep() {
     }
 }
 
+// Tier-A köprüsü (tests/tier_a_tests.cpp)
+void tier_a_testleri();
+int tier_a_gecen();
+int tier_a_kalan();
+
 int main(int argc, char** argv) {
     std::string kok = argc > 1 ? argv[1] : ".";
     printf("vmp-suite test paketi (kök: %s)\n", kok.c_str());
@@ -2140,6 +2145,10 @@ int main(int argc, char** argv) {
         test_faz45_livestep();
         test_faz45_layer_kuyruk(kok, kb);
         test_faz45_fonksiyon(kok, kb);
+        // Tier-A (temiz-oda portları: KozCRC/KozVM/KozDbg/StartupLayout)
+        tier_a_testleri();
+        gecen += tier_a_gecen();
+        kalan += tier_a_kalan();
         entegrasyon(kok, kb);
     } catch (const KBHata& e) {
         KONTROL(false, e.what());

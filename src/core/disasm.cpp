@@ -103,6 +103,47 @@ void talimat_siniflandir(ZydisDecoder& dec, const uint8_t* veri,
         if (rc0 == ZYDIS_REGCLASS_CONTROL || rc1 == ZYDIS_REGCLASS_CONTROL)
             out.cr_erisimi = true;
     }
+    // Tier-A: yapılandırılmış operandlar — ilk 2 görünür operand doldurulur
+    // (ConstantStack / CPUID-slice / CRC döngü kanıtlayıcıları için).
+    for (int i = 0; i < 2 && i < int(ins.operand_count_visible); ++i) {
+        const auto& o = ops[i];
+        Operand& d = out.op[i];
+        d.bitler = o.size;  // Zydis: operand boyutu BİT cinsindendir
+        switch (o.type) {
+            case ZYDIS_OPERAND_TYPE_REGISTER: {
+                d.tip = Operand::Tip::KAYIT;
+                const char* rn = ZydisRegisterGetString(o.reg.value);
+                if (rn) d.kayit = rn;
+                break;
+            }
+            case ZYDIS_OPERAND_TYPE_MEMORY: {
+                d.tip = Operand::Tip::BELLEK;
+                if (o.mem.base != ZYDIS_REGISTER_NONE) {
+                    const char* bn = ZydisRegisterGetString(o.mem.base);
+                    if (bn) {
+                        d.taban = bn;
+                        if (o.mem.base == ZYDIS_REGISTER_RIP) d.rip_goreli = true;
+                    }
+                }
+                if (o.mem.index != ZYDIS_REGISTER_NONE) {
+                    const char* in = ZydisRegisterGetString(o.mem.index);
+                    if (in) d.indeks = in;
+                    d.olcek = o.mem.scale ? o.mem.scale : 1;
+                }
+                d.sapma = o.mem.disp.has_displacement ? o.mem.disp.value : 0;
+                break;
+            }
+            case ZYDIS_OPERAND_TYPE_IMMEDIATE: {
+                d.tip = Operand::Tip::IMM;
+                d.imm_isaretli = o.imm.is_signed;
+                d.imm = o.imm.is_signed ? uint64_t(o.imm.value.s)
+                                        : o.imm.value.u;
+                break;
+            }
+            default:
+                break;
+        }
+    }
     if (ins.meta.category == ZYDIS_CATEGORY_UNCOND_BR ||
         ins.meta.category == ZYDIS_CATEGORY_COND_BR ||
         ins.meta.category == ZYDIS_CATEGORY_CALL)

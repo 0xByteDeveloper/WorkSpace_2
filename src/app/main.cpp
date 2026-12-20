@@ -10,6 +10,8 @@
 #include "vmp/analysis/koruma.hpp"
 #include "vmp/analysis/layer_engine.hpp"
 #include "vmp/analysis/tespit.hpp"
+#include "vmp/analysis/vmp_profiler.hpp"
+#include "vmp/pe/startup_layout.hpp"
 #include "vmp/core/hexutil.hpp"
 #include "vmp/core/kb.hpp"
 #include "vmp/diagnostics/boru.hpp"
@@ -397,6 +399,45 @@ static int komut_analyze(int argc, char** argv) {
                    b.guven.c_str());
         }
         for (const auto& satir : aa.ozet_satirlari) printf("%s\n", satir.c_str());
+
+        // 3b) Tier-A: VMP sürüm profili (KozDbg motor desenleri + KozVM
+        //     CPUID-slice/firmware) + startup/TLS doğrulaması
+        vmp::VmpProfilerRapor vp = vmp::vmp_profili_cikar(pe);
+        printf("\n[VMP SÜRÜM PROFİLİ — desen-kanıt zincirli]\n");
+        printf("  motor: %s\n", vmp::vmp_motor_metni(vp.motor));
+        printf("  sürüm-aralığı: %s\n", vp.surum_araligi.c_str());
+        printf("  syscall: %d site (%d kümeli · %d devamlılık-kanıtlı · "
+               "%d devamsız)\n",
+               vp.syscall_sayisi, vp.kume_site_sayisi,
+               vp.daginik_devamlilik ? vp.syscall_sayisi - vp.devamsiz_site : 0,
+               vp.devamsiz_site);
+        printf("  yan-kalıplar: range-decoder=%s · WOW64-gate=%s · "
+               "TF-tuzağı=%s · TitanHide=%s · DbgUiRemoteBreakin=%s\n",
+               vp.range_decoder_sayfasi ? "VAR" : "yok",
+               vp.wow64_kapi ? "VAR" : "yok", vp.tf_tuzagi ? "VAR" : "yok",
+               vp.titanhide ? "VAR" : "yok",
+               vp.dbgui_remote_breakin ? "VAR" : "yok");
+        printf("  CPUID: %d site · %d slice-doğrulanmış\n",
+               vp.cpuid_site_sayisi, vp.dogrulanmis_cpuid_handler);
+        if (vp.firmware_tarayici) {
+            std::string vendorler;
+            for (const auto& v2 : vp.vendor_zincirleri)
+                vendorler += (vendorler.empty() ? "" : ", ") + v2;
+            printf("  firmware tarayıcı: @+%s (prolog %s; %s)\n",
+                   vmp::hex0x(vp.firmware_rva).c_str(),
+                   vp.firmware_prolog.c_str(), vendorler.c_str());
+        }
+        for (const auto& k : vp.kanitlar) printf("  kanıt: %s\n", k.c_str());
+
+        vmp::StartupYerlesim sy = vmp::startup_yerlesimi_dogrula(pe);
+        printf("\n[STARTUP/TLS DOĞRULAMASI]\n");
+        printf("  EP: %s · TLS: %s · callback: %zu\n",
+               vmp::hex0x(sy.ep_rva).c_str(), sy.tls_var ? "VAR" : "yok",
+               sy.callbackler.size());
+        if (sy.hata.empty())
+            printf("  durum: KABUL (katı yerleşim doğrulandı)\n");
+        else
+            printf("  durum: RED — %s\n", sy.hata.c_str());
 
         // 4) kum havuzuna yaz: katman_grafigi.json + analiz_raporu.txt
         {

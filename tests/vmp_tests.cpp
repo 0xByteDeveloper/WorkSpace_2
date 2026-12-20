@@ -1589,6 +1589,243 @@ static void test_faz4_livestep() {
             "Faz-4: NtRaiseHardError tetiklenmedi (gözcü temiz)");
 }
 
+
+// ── 17) FAZ-4.5 — livestep: stdcall stack-dengesi + duruş tanısı +
+//         gerçek export/Ldr + IAT bağlama + x64 dürüst red ─────────────────
+static void test_faz45_livestep() {
+    printf("[faz45-livestep]\n");
+    if (!livestep_kullanilabilir()) {
+        printf("  SKIP: unicorn yok\n");
+        return;
+    }
+    // ── a) __stdcall stack dengesi: LocalAlloc(0, 0x100) SONRASI ESP,
+    //      çağrı öncesi push'lar dâhil başlangıca DÖNMELİ. Eski kod tek
+    //      bayt 0xC3 (ret 0) yazıyordu → her çağrıda 8 bayt stack kayması.
+    {
+        Bytes pe_b = sentetik_pe_uret(0x200, 0x1000, {});
+        uint8_t* t = pe_b.data() + 0x400;
+        size_t o = 0;
+        auto yaz = [&](std::initializer_list<uint8_t> d) {
+            for (uint8_t b : d) t[o++] = b;
+        };
+        yaz({0x8B, 0xDC});                          // mov ebx, esp (kaydet)
+        yaz({0x68, 0x00, 0x01, 0x00, 0x00});        // push 0x100 (uBytes)
+        yaz({0x6A, 0x00});                          // push 0 (uFlags)
+        yaz({0xB8, 0x00, 0x10, 0x80, 0x7C});        // mov eax, LocalAlloc
+        yaz({0xFF, 0xD0});                          // call eax
+        yaz({0x39, 0xDC});                          // cmp ebx, esp
+        yaz({0x75, 0x07});                          // jne +7 (dengesiz→atla)
+        yaz({0xC6, 0x05, 0x00, 0x11, 0x00, 0x10, 0x01});  // marker=1
+        yaz({0xEB, 0xFE});                          // jmp $ (bütçe durdurur)
+        PE32 pe(pe_b);
+        LivestepMotor motor;
+        KONTROL(motor.gorsel_kur(pe, {}), "görsel kuruldu");
+        LivestepAyar ayar;
+        ayar.giris_rva = 0x1000;
+        ayar.talimat_butcesi = 300;
+        LivestepSonuc s = motor.kos(ayar);
+        KONTROL(s.api_cagrilari.count("LocalAlloc") == 1,
+                "LocalAlloc çağrıldı");
+        uint8_t isaret = 0;
+        motor.bellek_oku(0x10001100, &isaret, 1);
+        KONTROL(isaret == 1,
+                "__stdcall stack-dengesi: ret 8 sonrası ESP başlangıçta "
+                "(eski kod 0xC3 ile 8 bayt kayıyordu)");
+    }
+    // ── b) duruş tanısı: bilinçli fetch hatası → ölçüm ÖNCE raporlanır ────
+    {
+        Bytes pe_b = sentetik_pe_uret(0x200, 0x1000, {});
+        uint8_t* t = pe_b.data() + 0x400;
+        size_t o = 0;
+        auto yaz = [&](std::initializer_list<uint8_t> d) {
+            for (uint8_t b : d) t[o++] = b;
+        };
+        yaz({0x68, 0x00, 0x01, 0x00, 0x00});        // push 0x100
+        yaz({0x6A, 0x00});                          // push 0
+        yaz({0xB8, 0x00, 0x10, 0x80, 0x7C});        // mov eax, LocalAlloc
+        yaz({0xFF, 0xD0});                          // call eax
+        yaz({0xB8, 0x50, 0x00, 0x00, 0x00});        // mov eax, 0x50 (null-yakın)
+        yaz({0xFF, 0xE0});                          // jmp eax → fetch hatası
+        PE32 pe(pe_b);
+        LivestepMotor motor;
+        motor.gorsel_kur(pe, {});
+        LivestepAyar ayar;
+        ayar.giris_rva = 0x1000;
+        ayar.talimat_butcesi = 1000;
+        ayar.null_sayfa_ac = false;   // null-yakın erişim hata versin
+        LivestepSonuc s = motor.kos(ayar);
+        KONTROL(!s.tamamlandi, "bilinçli hata: koşu durdu");
+        KONTROL(s.durus_eip == 0x50,
+                "duruş tanısı: EIP=0x50 ölçüldü (ölçüm-önce)");
+        KONTROL(s.durus_rva == -1,
+                "duruş tanısı: RVA görüntü dışı (-1)");
+        KONTROL(s.durus_esp != 0, "duruş tanısı: ESP kaydedildi");
+        KONTROL(s.son_api == "LocalAlloc",
+                "duruş tanısı: duruştan önceki son API kaydedildi");
+        KONTROL(s.durus_son_talimat.find("ff e0") != std::string::npos,
+                "duruş tanısı: son talimat baytları (jmp eax) kaydedildi");
+        KONTROL(s.durma_nedeni.find("tanı:") != std::string::npos,
+                "duruş nedeni tanı zinciriyle raporlandı");
+        KONTROL(s.etiket == "MOCKED_EMULATION",
+                "MOCKED_EMULATION etiketi tüm çıktılarda");
+    }
+    // ── c) gerçek export dizini + PEB→Ldr üçlü liste ─────────────────────
+    {
+        Bytes pe_b = sentetik_pe_uret(0x200, 0x1000, {});
+        PE32 pe(pe_b);
+        LivestepMotor motor;
+        motor.gorsel_kur(pe, {});
+        uint32_t k32 = 0;
+        KONTROL(motor.ldr_modul_tabani("kernel32.dll", k32) && k32 != 0,
+                "PEB→Ldr: kernel32.dll DllBase listadan bulundu");
+        uint32_t ntdll = 0;
+        KONTROL(motor.ldr_modul_tabani("ntdll.dll", ntdll) && ntdll != k32,
+                "PEB→Ldr: ntdll.dll ayrı kayıt");
+        // modül MZ + PE başlığı + DD[0] gerçek export
+        uint8_t mz[2] = {0};
+        motor.bellek_oku(k32, mz, 2);
+        KONTROL(mz[0] == 'M' && mz[1] == 'Z', "sahte modül gerçek MZ taşır");
+        uint32_t lfanew = 0;
+        motor.bellek_oku(k32 + 0x3C, &lfanew, 4);
+        uint8_t pe_sig[4] = {0};
+        motor.bellek_oku(k32 + lfanew, pe_sig, 4);
+        KONTROL(pe_sig[0] == 'P' && pe_sig[1] == 'E',
+                "sahte modül gerçek PE imzası taşır");
+        uint32_t opt = k32 + lfanew + 24;
+        uint32_t dd0_rva = 0, dd0_boyut = 0;
+        motor.bellek_oku(opt + 96, &dd0_rva, 4);    // PE32 DD[0]
+        motor.bellek_oku(opt + 100, &dd0_boyut, 4);
+        KONTROL(dd0_rva == 0x2000 && dd0_boyut > 40,
+                "DataDirectory[0] export dizinini gösterir");
+        // IMAGE_EXPORT_DIRECTORY alanları
+        uint32_t fonk_sayi = 0, fonk_rva = 0;
+        motor.bellek_oku(k32 + dd0_rva + 0x14, &fonk_sayi, 4);
+        motor.bellek_oku(k32 + dd0_rva + 0x1C, &fonk_rva, 4);
+        KONTROL(fonk_sayi == 29,
+                "export dizini: 29 kernel32 işlevi (gerçek yapı)");
+        // ilk fonksiyon RVA'sı → LocalAlloc stub → 0xC2 08 00 (ret 8)
+        uint32_t ilk_fonk_rva = 0;
+        motor.bellek_oku(k32 + fonk_rva, &ilk_fonk_rva, 4);
+        uint8_t stub[3] = {0};
+        motor.bellek_oku(k32 + ilk_fonk_rva, stub, 3);
+        KONTROL(stub[0] == 0xC2 && stub[1] == 0x08 && stub[2] == 0x00,
+                "LocalAlloc stub gövdesi: 0xC2 08 00 (stdcall ret 8)");
+    }
+    // ── d) IAT bağlama: import tablolu sentetik PE ───────────────────────
+    {
+        // elle PE32: .text(va 0x1000) + .idata(va 0x2000, ham 0x600)
+        Bytes f;
+        auto ekle16 = [&](uint16_t v) {
+            uint8_t b[2];
+            memcpy(b, &v, 2);
+            f.insert(f.end(), b, b + 2);
+        };
+        auto ekle32 = [&](uint32_t v) {
+            uint8_t b[4];
+            memcpy(b, &v, 4);
+            f.insert(f.end(), b, b + 4);
+        };
+        f.insert(f.end(), 0x40, 0);
+        f[0] = 'M';
+        f[1] = 'Z';
+        uint32_t e_lfanew = 0x40;
+        memcpy(f.data() + 0x3c, &e_lfanew, 4);
+        f.push_back('P');
+        f.push_back('E');
+        f.push_back(0);
+        f.push_back(0);
+        ekle16(0x014C);
+        ekle16(2);       // 2 bölüm
+        ekle32(0);
+        ekle32(0);
+        ekle32(0);
+        ekle16(0xE0);
+        ekle16(0x0102);
+        size_t opt = f.size();
+        f.resize(opt + 0xE0, 0);
+        uint16_t sihirli = 0x10B;
+        memcpy(f.data() + opt, &sihirli, 2);
+        uint32_t ep = 0x1000;
+        memcpy(f.data() + opt + 16, &ep, 4);
+        uint32_t base = 0x10000000;
+        memcpy(f.data() + opt + 28, &base, 4);
+        memcpy(f.data() + opt + 32, "\x00\x10\x00\x00", 4);  // SectionAlign
+        memcpy(f.data() + opt + 36, "\x00\x02\x00\x00", 4);  // FileAlign
+        // DD[1] (import): rva 0x2000, boyut 0x28
+        memcpy(f.data() + opt + 96 + 8, "\x00\x20\x00\x00", 4);
+        memcpy(f.data() + opt + 96 + 12, "\x28\x00\x00\x00", 4);
+        // bölüm tablosu
+        auto bolum = [&](const char* ad, uint32_t vsz, uint32_t va,
+                         uint32_t rsz, uint32_t ham) {
+            size_t q = f.size();
+            f.resize(q + 40, 0);
+            memcpy(f.data() + q, ad, strlen(ad));
+            memcpy(f.data() + q + 8, &vsz, 4);
+            memcpy(f.data() + q + 12, &va, 4);
+            memcpy(f.data() + q + 16, &rsz, 4);
+            memcpy(f.data() + q + 20, &ham, 4);
+        };
+        bolum(".text", 0x200, 0x1000, 0x200, 0x400);
+        bolum(".idata", 0x200, 0x2000, 0x200, 0x600);
+        f.resize(0x800, 0xCC);
+        // .idata içeriği (dosya 0x600 = rva 0x2000):
+        uint8_t* id = f.data() + 0x600;
+        // tanımlayıcı: OFT=0x2040, Name=0x2020, FT=0x2050
+        memcpy(id + 0x00, "\x40\x20\x00\x00", 4);
+        memcpy(id + 0x0C, "\x20\x20\x00\x00", 4);
+        memcpy(id + 0x10, "\x50\x20\x00\x00", 4);
+        // ad: kernel32.dll
+        memcpy(id + 0x20, "kernel32.dll", 13);
+        // OFT dizisi: [0x2060, 0] — NUL ile SONLANDIRILMIS (gerçek PE kuralı)
+        memcpy(id + 0x40, "\x60\x20\x00\x00\x00\x00\x00\x00", 8);
+        // FT dizisi: [0x2060, 0] — NUL ile sonlandırılmış
+        memcpy(id + 0x50, "\x60\x20\x00\x00\x00\x00\x00\x00", 8);
+        // IMAGE_IMPORT_BY_NAME: hint(2) + "LocalAlloc"
+        memcpy(id + 0x60, "\x00\x00", 2);
+        memcpy(id + 0x62, "LocalAlloc", 11);
+        PE32 pe(f);
+        LivestepMotor motor;
+        KONTROL(motor.gorsel_kur(pe, {}), "import'lu PE görsel kuruldu");
+        KONTROL(motor.iat_bagli_sayisi() == 1,
+                "IAT bağlama: LocalAlloc yuvası shim stub'a bağlandı");
+        uint32_t slot = 0;
+        motor.bellek_oku(0x10000000 + 0x2050, &slot, 4);
+        KONTROL(slot != 0 && motor.shim_bolgesinde(slot),
+                "IAT yuvası shim bölgesindeki stub adresini taşıyor");
+    }
+    // ── e) x64 dürüst red ────────────────────────────────────────────────
+    {
+        // minimal PE32+ (0x20B)
+        Bytes f;
+        f.insert(f.end(), 0x40, 0);
+        f[0] = 'M';
+        f[1] = 'Z';
+        uint32_t lfa = 0x40;
+        memcpy(f.data() + 0x3c, &lfa, 4);
+        f.push_back('P');
+        f.push_back('E');
+        f.push_back(0);
+        f.push_back(0);
+        uint8_t coff[20] = {0x64, 0x86, 1, 0, 0xF0, 0};  // AMD64, 1 bölüm
+        f.insert(f.end(), coff, coff + 20);
+        f.resize(f.size() + 0xF0, 0);   // opt başlık sıfır
+        uint16_t m20b = 0x20B;
+        memcpy(f.data() + 0x58, &m20b, 2);
+        f.resize(f.size() + 40, 0);     // 1 bölüm başlığı
+        f.resize(0x400, 0xCC);
+        try {
+            PE32 pe(f);
+            KONTROL(pe.x64, "test PE'si PE32+");
+            LivestepMotor motor;
+            KONTROL(!motor.gorsel_kur(pe, {}),
+                    "x64 hedef DÜRÜST RED (livestep yalnız x86-32 — "
+                    "32-bit kipte sessiz koşmaz)");
+        } catch (const PEHata&) {
+            KONTROL(false, "PE32+ kurulum hatası");
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     std::string kok = argc > 1 ? argv[1] : ".";
     printf("vmp-suite test paketi (kök: %s)\n", kok.c_str());
@@ -1624,6 +1861,7 @@ int main(int argc, char** argv) {
         test_faz2(kok, kb);
         test_faz3(kok, kb);
         test_faz4_livestep();
+        test_faz45_livestep();
         entegrasyon(kok, kb);
     } catch (const KBHata& e) {
         KONTROL(false, e.what());

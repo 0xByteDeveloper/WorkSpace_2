@@ -45,6 +45,19 @@ struct LivestepSonuc {
     uint64_t peb_being_debugged_okundu = 0;  // PEB+2 (BeingDebugged) okuma
     std::string shim_notu;
     std::string notlar;
+    // ── Faz-4.5 (denetim livestep): dürüstlük etiketi + duruş tanılığı ────
+    /// Her livestep çıktısının taşıdığı etiket: emülasyon SONUÇLARI gerçek
+    /// Windows çalışma-zamanı davranışı DEĞİLDİR (shim'ler sentetiktir).
+    std::string etiket = "MOCKED_EMULATION";
+    uint32_t durus_eip = 0;             // hata duruşunda EIP (ölçüm-önce)
+    int32_t durus_rva = -1;             // görüntü-içi RVA (-1 = görüntü dışı)
+    uint32_t durus_esp = 0;             // duruş anında ESP
+    uint32_t son_api_esp = 0;           // son shim çağrısı anında ESP
+    std::string durus_son_talimat;      // son yürütülen talimat (hex bayt)
+    std::string son_api;                // duruştan önceki son shim çağrısı
+    bool durus_shim_bolgesinde = false; // duruş noktası shim bölgesinde mi
+    bool ldr_kurulu = false;            // PEB→Ldr üçlü listesi kurulu mu
+    int iat_slot_sayisi = 0;            // shim'e bağlanan IAT yuvası sayısı
 };
 
 struct LivestepAyar {
@@ -103,6 +116,16 @@ public:
     /// Faz-4: shim API çağrısı — argümanları yığıttan okur, EAX'ı belirler.
     /// (hook geri-çağrısından erişilir — public)
     void shim_cagrisi(uint32_t adres);
+    /// Faz-4.5: PE'nin import/IAT yuvalarını shim stub adreslerine bağlar.
+    /// YALNIZ emülasyon belleğinde (MOCKED_EMULATION) — disk çıktısı YOK.
+    /// Import dizini sıfırlanmış (VMP-strip) hedeflerde bağlanacak yuva yok.
+    void iat_bagla(const PE32& pe);
+    // ── Faz-4.5 tanılama API'leri (test + rapor için) ─────────────────────
+    bool bellek_oku(uint32_t va, void* cikti, size_t boyut) const;
+    int iat_bagli_sayisi() const;
+    bool shim_bolgesinde(uint32_t va) const;
+    /// Ldr üçlü listesinde DLL adı ara → DllBase döner (x86 layout).
+    bool ldr_modul_tabani(const char* dll_adi, uint32_t& taban) const;
 };
 
 /// Unicorn bağlı mı?

@@ -5,6 +5,14 @@
 
 ---
 
+## FAZ 4.5 — ÜÇ-TARAF DENETİM DÜZELTMELERİ (ChatGPT+Gemini birleşik promptu)
+
+| Commit | İş | Kanıt |
+|---|---|---|
+| (bu oturum) 965eaf5 | **B1.1**: pe32.cpp x64 FileAlignment opt+36 (eski: opt+32=SectionAlignment); koruma/anti_analiz/idata elle opt+96 → merkezi pe.veri_dizini(); anti_analiz/layer_engine/function_analyzer pe.x64→coz64 yolu; coz_tek(bool x64). PE32+ sentetik test başlığı spesifikasyona düzeltildi (eski test bug'ı gizliyordu) | 189/189 |
+| (bu oturum) 9ab412b | **B1.2**: referanssiz.cpp derin-imm TAM benzersiz set — 12/193 → **191/193** (IMGUIM canlı; Python V474 175/182 oran-paritesi) | 190/190 |
+| (bu oturum, sıradaki) | **B1.3**: livestep __stdcall ret-imm16 (tek mekanizma — hook ESP'ye dokunmaz); GERÇEK MZ/PE + IMAGE_EXPORT_DIRECTORY; PEB→Ldr üçlü dairesel liste (3 modül); IAT bağlama (7 yuva MOB); duruş tanısı (ölçüm-önce: EIP/RVA/son-talimat/ESP/son-api); MOCKED_EMULATION etiketi; x64 dürüst red. **MOB EP: 101831 'doğal son' → 300001 (bütçe) — stdcall stack kayması 101K duruşun ölçülmüş kök nedeni** | 213/213 |
+
 ## 1. Bu oturumda bitenler (hepsi push'lu — sırayla)
 
 | Commit | İş | Kanıt |

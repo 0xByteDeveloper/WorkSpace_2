@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 
 #if VMP_HAVE_UNICORN
@@ -49,6 +50,12 @@ struct LivestepMotor::Impl {
     uint32_t arena_imleci = 0;
     bool shim_hazir = false;
     std::map<uint32_t, std::string> shim_adres_ad;   // stub VA → API adı
+    // ── Faz-4.5 (denetim livestep): duruş tanılığı + IAT bağlama ──────────
+    uint64_t son_kod_adresi = 0;      // son yürütülen talimat VA'sı
+    std::string son_api;              // son çağrılan shim API adı
+    uint32_t son_api_esp = 0;         // son shim çağrısı anında ESP
+    int iat_slot_sayisi = 0;          // bağlanan IAT yuvası sayısı
+    bool ldr_kurulu = false;          // PEB→Ldr üçlü listesi kurulu mu
 
     ~Impl() {
         if (uc) uc_close(uc);
@@ -62,6 +69,7 @@ static void uc_kod_hook(uc_engine* uc, uint64_t adres, uint32_t boyut,
                         void* kullaniciveri) {
     auto* impl = static_cast<LivestepMotor::Impl*>(kullaniciveri);
     ++impl->talimat_no;
+    impl->son_kod_adresi = adres;  // Faz-4.5: duruş tanılığı (son talimat)
     LivestepSonuc& s = *impl->sonuc;
     if (impl->talimat_no > impl->ayar.talimat_butcesi) {
         s.tamamlandi = true;
@@ -186,6 +194,11 @@ bool LivestepMotor::gorsel_kur(const PE32& pe,
     impl_->uc = nullptr;
     if (uc_open(UC_ARCH_X86, UC_MODE_32, &impl_->uc) != UC_ERR_OK)
         return false;
+    // Faz-4.5 (denetim livestep-g): x64 DÜRÜST RED — LiveStep yalnız x86-32
+    // (Unicorn UC_MODE_32). x64 hedefler statik yolda analiz edilir
+    // (disasm::coz64 + PE32+ + .pdata); 32-bit kipte x64 kod koşmak sessiz
+    // yanlış sonuç üretirdi.
+    if (pe.x64) return false;
     impl_->image_base = pe.goruntu_tabani;
     uint32_t son_va = 0;
     for (const auto& b : pe.bolumler)
@@ -225,6 +238,7 @@ bool LivestepMotor::gorsel_kur(const PE32& pe,
     // NOT: ayar kos() içinde gelir — kurulum her zaman yapılır, kos()
     // yalnızca hook'ları bağlar (shim_kur=false → hook bağlanmaz).
     shim_katmani_kur(pe);
+    iat_bagla(pe);  // Faz-4.5: IAT yuvaları → shim stub'ları (emülasyon içi)
     return true;
 }
 
@@ -237,6 +251,7 @@ void LivestepMotor::shim_katmani_kur(const PE32& pe) {
     uc_engine* uc = impl_->uc;
     impl_->arena_imleci = 0;
     impl_->shim_adres_ad.clear();
+    impl_->ldr_kurulu = false;
     // TEB + PEB + arena + sahte modüller
     uc_mem_map(uc, Impl::PEB, 0x4000, UC_PROT_ALL);           // PEB + komşu
     uc_mem_map(uc, Impl::TEB, 0x4000, UC_PROT_ALL);           // TEB
@@ -291,67 +306,341 @@ void LivestepMotor::shim_katmani_kur(const PE32& pe) {
         uc_reg_write(uc, UC_X86_REG_DS, &ds_secici);
         uc_reg_write(uc, UC_X86_REG_SS, &ss_secici);
     }
-    // modül MZ imzaları + API stub'ları (her stub: tek 'ret')
-    uc_mem_write(uc, Impl::K32, "MZ", 2);
-    uc_mem_write(uc, Impl::NTDLL, "MZ", 2);
+    // ── Faz-4.5 (denetim livestep-b): ÇAĞRI SÖZLEŞMESİ tabloda beyanlı ────
+    // x86 Win32 API'leri __stdcall'dır: CALLEE argümanları yığıttan atar
+    // (ret imm16 = 0xC2 N 0x00). Eski kod her stub'a tek bayt 0xC3 yazıyordu
+    // → her çağrıda 4*argc bayt stack kayması, çağıranın çerçevesi bozuluyor
+    // (ChatGPT/Gemini ortak bulgusu). TEK MEKANİZMA: stub kendi temizler;
+    // shim hook ESP'ye DOKUNMAZ (çift temizleme riski yok — kozvm_x32_kesif
+    // finish(args_pop) davranışının talimat-düzeyi karşılığı).
     struct ApiTanim {
         const char* ad;
         uint32_t adres;
+        uint16_t arg_sayisi;   // __stdcall → ret 4*arg_sayisi
     };
-    // kernel32 API'leri @K32+0x1000.. · ntdll @NTDLL+0x1000..
     static const ApiTanim K32_API[] = {
-        {"LocalAlloc", Impl::K32 + 0x1000},      {"LocalFree", Impl::K32 + 0x1004},
-        {"VirtualAlloc", Impl::K32 + 0x1008},    {"VirtualProtect", Impl::K32 + 0x100C},
-        {"IsDebuggerPresent", Impl::K32 + 0x1010}, {"GetVersion", Impl::K32 + 0x1014},
-        {"GetModuleHandleA", Impl::K32 + 0x1018}, {"GetModuleHandleW", Impl::K32 + 0x101C},
-        {"GetProcAddress", Impl::K32 + 0x1020},  {"LoadLibraryA", Impl::K32 + 0x1024},
-        {"LoadLibraryW", Impl::K32 + 0x1028},    {"GetCurrentProcess", Impl::K32 + 0x102C},
-        {"CloseHandle", Impl::K32 + 0x1030},     {"GetLastError", Impl::K32 + 0x1034},
-        {"SetLastError", Impl::K32 + 0x1038},    {"HeapCreate", Impl::K32 + 0x103C},
-        {"HeapAlloc", Impl::K32 + 0x1040},       {"HeapFree", Impl::K32 + 0x1044},
-        {"GetProcessHeap", Impl::K32 + 0x1048},  {"InterlockedIncrement", Impl::K32 + 0x104C},
-        {"InitializeCriticalSection", Impl::K32 + 0x1050},
-        {"GetSystemFirmwareTable", Impl::K32 + 0x1054},
-        {"GetTickCount", Impl::K32 + 0x1058},    {"Sleep", Impl::K32 + 0x105C},
-        {"QueryPerformanceCounter", Impl::K32 + 0x1060},
-        {"TlsAlloc", Impl::K32 + 0x1064},        {"TlsGetValue", Impl::K32 + 0x1068},
-        {"TlsSetValue", Impl::K32 + 0x106C},     {"lstrlenA", Impl::K32 + 0x1070},
+        {"LocalAlloc", Impl::K32 + 0x1000, 2},
+        {"LocalFree", Impl::K32 + 0x1004, 1},
+        {"VirtualAlloc", Impl::K32 + 0x1008, 4},
+        {"VirtualProtect", Impl::K32 + 0x100C, 4},
+        {"IsDebuggerPresent", Impl::K32 + 0x1010, 0},
+        {"GetVersion", Impl::K32 + 0x1014, 0},
+        {"GetModuleHandleA", Impl::K32 + 0x1018, 1},
+        {"GetModuleHandleW", Impl::K32 + 0x101C, 1},
+        {"GetProcAddress", Impl::K32 + 0x1020, 2},
+        {"LoadLibraryA", Impl::K32 + 0x1024, 1},
+        {"LoadLibraryW", Impl::K32 + 0x1028, 1},
+        {"GetCurrentProcess", Impl::K32 + 0x102C, 0},
+        {"CloseHandle", Impl::K32 + 0x1030, 1},
+        {"GetLastError", Impl::K32 + 0x1034, 0},
+        {"SetLastError", Impl::K32 + 0x1038, 1},
+        {"HeapCreate", Impl::K32 + 0x103C, 3},
+        {"HeapAlloc", Impl::K32 + 0x1040, 3},
+        {"HeapFree", Impl::K32 + 0x1044, 3},
+        {"GetProcessHeap", Impl::K32 + 0x1048, 0},
+        {"InterlockedIncrement", Impl::K32 + 0x104C, 1},
+        {"InitializeCriticalSection", Impl::K32 + 0x1050, 1},
+        {"GetSystemFirmwareTable", Impl::K32 + 0x1054, 4},
+        {"GetTickCount", Impl::K32 + 0x1058, 0},
+        {"Sleep", Impl::K32 + 0x105C, 1},
+        {"QueryPerformanceCounter", Impl::K32 + 0x1060, 1},
+        {"TlsAlloc", Impl::K32 + 0x1064, 0},
+        {"TlsGetValue", Impl::K32 + 0x1068, 1},
+        {"TlsSetValue", Impl::K32 + 0x106C, 2},
+        {"lstrlenA", Impl::K32 + 0x1070, 1},
     };
     static const ApiTanim NT_API[] = {
-        {"NtQueryInformationProcess", Impl::NTDLL + 0x1000},
-        {"NtQuerySystemInformation", Impl::NTDLL + 0x1004},
-        {"NtProtectVirtualMemory", Impl::NTDLL + 0x1008},
-        {"NtRaiseHardError", Impl::NTDLL + 0x100C},
-        {"RtlAllocateHeap", Impl::NTDLL + 0x1010},
-        {"NtOpenSection", Impl::NTDLL + 0x1014},
+        {"NtQueryInformationProcess", Impl::NTDLL + 0x1000, 5},
+        {"NtQuerySystemInformation", Impl::NTDLL + 0x1004, 4},
+        {"NtProtectVirtualMemory", Impl::NTDLL + 0x1008, 5},
+        {"NtRaiseHardError", Impl::NTDLL + 0x100C, 6},
+        {"RtlAllocateHeap", Impl::NTDLL + 0x1010, 3},
+        {"NtOpenSection", Impl::NTDLL + 0x1014, 3},
     };
-    uint8_t ret_kod = 0xC3;
     auto api_yaz = [&](const ApiTanim* dizi, size_t n) {
         for (size_t i = 0; i < n; ++i) {
-            uc_mem_write(uc, dizi[i].adres, &ret_kod, 1);
+            if (dizi[i].arg_sayisi) {
+                // 0xC2 imm16 — stdcall callee-clean (tek mekanizma)
+                uint8_t kod[3] = {0xC2,
+                                  uint8_t(dizi[i].arg_sayisi * 4), 0x00};
+                uc_mem_write(uc, dizi[i].adres, kod, 3);
+            } else {
+                uint8_t kod = 0xC3;  // argümansız — düz ret
+                uc_mem_write(uc, dizi[i].adres, &kod, 1);
+            }
             impl_->shim_adres_ad[dizi[i].adres] = dizi[i].ad;
         }
     };
     api_yaz(K32_API, sizeof(K32_API) / sizeof(K32_API[0]));
     api_yaz(NT_API, sizeof(NT_API) / sizeof(NT_API[0]));
-    // minimal export dizini: ad→stub eşlemesi (dışa aktarma yürüten kod için)
-    // biçim: [uint32 sayı][{uint32 ad-ofset, uint32 stub-adres}...] + adlar
-    auto export_yaz = [&](uint32_t modul, const ApiTanim* dizi, size_t n) {
-        uint32_t tablo = modul + 0x2000, adlar = modul + 0x3000;
-        uint32_t sayi = uint32_t(n);
-        uc_mem_write(uc, tablo, &sayi, 4);
+    // ── Faz-4.5 (denetim livestep-c): GERÇEK MZ/PE başlığı ve ─────────────
+    // IMAGE_EXPORT_DIRECTORY. Eski export_yaz() özel [sayı][ad,stub] tablosu
+    // yazıyordu — DataDirectory[0] okuyan gerçek kod (PE loader, VMP stub)
+    // hiçbir şey bulamıyordu. Yeni yapı: modül tabanında geçerli PE32
+    // başlığı; DD[0] → gerçek export dizini (Functions/Names/Ordinals).
+    auto modul_yaz = [&](uint32_t modul, const char* dll_adi,
+                         const ApiTanim* dizi, size_t n) {
+        const uint32_t EXPORT_RVA = 0x2000, FONK_RVA = 0x2100,
+                       ADLAR_RVA = 0x2200, SIRA_RVA = 0x2300,
+                       ISIM_RVA = 0x3000;
+        // MZ başlığı + e_lfanew=0x40
+        Bytes mz(0x40, 0);
+        mz[0] = 'M';
+        mz[1] = 'Z';
+        uint32_t lfa = 0x40;
+        memcpy(mz.data() + 0x3C, &lfa, 4);
+        uc_mem_write(uc, modul, mz.data(), mz.size());
+        // COFF (20B) + opsiyonel başlık (0xE0) — DD[0] = export
+        Bytes ust;
+        auto e8 = [&](uint8_t v) { ust.push_back(v); };
+        auto e16 = [&](uint16_t v) {
+            ust.push_back(uint8_t(v));
+            ust.push_back(uint8_t(v >> 8));
+        };
+        auto e32 = [&](uint32_t v) {
+            for (int k = 0; k < 4; ++k) ust.push_back(uint8_t(v >> (8 * k)));
+        };
+        ust.push_back('P');
+        ust.push_back('E');
+        e8(0);
+        e8(0);
+        e16(0x014C);   // makine i386
+        e16(0);        // bölüm sayısı 0
+        e32(0);        // timestamp
+        e32(0);        // sembol tablosu
+        e32(0);        // sembol sayısı
+        e16(0xE0);     // opt boyut
+        e16(0x2102);   // karakteristik
+        std::vector<uint8_t> opt(0xE0, 0);
+        auto w16 = [&](size_t o, uint16_t v) {
+            memcpy(opt.data() + o, &v, 2);
+        };
+        auto w32 = [&](size_t o, uint32_t v) {
+            memcpy(opt.data() + o, &v, 4);
+        };
+        w16(0, 0x10B);                 // sihirli PE32
+        w32(16, 0x1000);               // AddressOfEntryPoint (stub bölgesi)
+        w32(28, modul);                // ImageBase
+        w32(32, 0x1000);               // SectionAlignment
+        w32(36, 0x200);                // FileAlignment
+        w32(56, 0x10000);              // SizeOfImage
+        w32(60, 0x200);                // SizeOfHeaders
+        w32(96, EXPORT_RVA);           // DD[0].rva  ← gerçek export dizini
+        w32(100, 40 + uint32_t(n) * 10);  // DD[0].boyut (yaklaşık üst sınır)
+        ust.insert(ust.end(), opt.begin(), opt.end());
+        uc_mem_write(uc, modul + 0x40, ust.data(), ust.size());
+        // isim bölgesi: API adları + sonda modül adı (export Name alanı)
+        uint32_t isim_ofset = 0;
+        for (size_t i = 0; i < n; ++i)
+            isim_ofset += uint32_t(strlen(dizi[i].ad)) + 1;
+        const uint32_t modul_adi_rva = ISIM_RVA + isim_ofset;
+        // IMAGE_EXPORT_DIRECTORY (40B)
+        uint8_t ed[40] = {0};
+        auto ed32 = [&](size_t o, uint32_t v) { memcpy(ed + o, &v, 4); };
+        ed32(0x0C, modul_adi_rva);  // Name (RVA)
+        ed32(0x10, 1);              // Base
+        ed32(0x14, uint32_t(n));    // NumberOfFunctions
+        ed32(0x18, uint32_t(n));    // NumberOfNames
+        ed32(0x1C, FONK_RVA);       // AddressOfFunctions
+        ed32(0x20, ADLAR_RVA);      // AddressOfNames
+        ed32(0x24, SIRA_RVA);       // AddressOfNameOrdinals
+        uc_mem_write(uc, modul + EXPORT_RVA, ed, 40);
+        // diziler + isimler
+        uint32_t im = 0;
         for (size_t i = 0; i < n; ++i) {
-            uint32_t giris[2] = {adlar, dizi[i].adres};
-            uc_mem_write(uc, tablo + 4 + i * 8, giris, 8);
-            uc_mem_write(uc, adlar, dizi[i].ad,
+            uint32_t fonk = dizi[i].adres - modul;  // stub RVA
+            uc_mem_write(uc, modul + FONK_RVA + 4 * uint32_t(i), &fonk, 4);
+            uint32_t ad_rva = ISIM_RVA + im;
+            uc_mem_write(uc, modul + ADLAR_RVA + 4 * uint32_t(i), &ad_rva, 4);
+            uint16_t sira = uint16_t(i);
+            uc_mem_write(uc, modul + SIRA_RVA + 2 * uint32_t(i), &sira, 2);
+            uc_mem_write(uc, modul + ISIM_RVA + im, dizi[i].ad,
                          strlen(dizi[i].ad) + 1);
-            adlar += uint32_t(strlen(dizi[i].ad) + 1);
+            im += uint32_t(strlen(dizi[i].ad)) + 1;
         }
+        uc_mem_write(uc, modul + modul_adi_rva, dll_adi, strlen(dll_adi) + 1);
     };
-    export_yaz(Impl::K32, K32_API, sizeof(K32_API) / sizeof(K32_API[0]));
-    export_yaz(Impl::NTDLL, NT_API, sizeof(NT_API) / sizeof(NT_API[0]));
+    modul_yaz(Impl::K32, "kernel32.dll", K32_API,
+              sizeof(K32_API) / sizeof(K32_API[0]));
+    modul_yaz(Impl::NTDLL, "ntdll.dll", NT_API,
+              sizeof(NT_API) / sizeof(NT_API[0]));
+    // ── Faz-4.5 (denetim livestep-d): PEB+0x0C → PEB_LDR_DATA ────────────
+    // + InLoadOrder/InMemoryOrder/InInitializationOrder üçlü DAİRESEL liste.
+    // Eski kod PEB+0x0C'yı boş bırakıyordu — modül listesi okuyan kod
+    // (VMP loaderları, Ldr tabanlı çözümlemeler) null'e takılıyordu.
+    {
+        const uint32_t LDR = Impl::PEB + 0x3000;    // PEB_LDR_DATA gövdesi
+        const uint32_t KAYIT = Impl::PEB + 0x3100;  // 3 kayıt × 0x40
+        const uint32_t ISIM = Impl::PEB + 0x3800;   // UTF-16 ad tamponu
+        const uint32_t MODUL_BOYUTU = 0x10000;
+        struct Mod {
+            uint32_t taban;
+            const char* ad;
+        };
+        const Mod modlar[3] = {
+            {impl_->image_base, "vmp_target.exe"},
+            {Impl::NTDLL, "ntdll.dll"},
+            {Impl::K32, "kernel32.dll"},
+        };
+        uint32_t isim_imlec = ISIM;
+        for (int i = 0; i < 3; ++i) {
+            uint32_t k = KAYIT + uint32_t(i) * 0x40;
+            uint32_t onceki = KAYIT + uint32_t((i + 2) % 3) * 0x40;
+            uint32_t sonraki = KAYIT + uint32_t((i + 1) % 3) * 0x40;
+            // InLoadOrderLinks (+0x00)
+            uc_mem_write(uc, k + 0x00, &sonraki, 4);
+            uc_mem_write(uc, k + 0x04, &onceki, 4);
+            // InMemoryOrderLinks (+0x08)
+            uint32_t sn8 = sonraki + 8, on8 = onceki + 8;
+            uc_mem_write(uc, k + 0x08, &sn8, 4);
+            uc_mem_write(uc, k + 0x0C, &on8, 4);
+            // InInitializationOrderLinks (+0x10)
+            uint32_t sn10 = sonraki + 0x10, on10 = onceki + 0x10;
+            uc_mem_write(uc, k + 0x10, &sn10, 4);
+            uc_mem_write(uc, k + 0x14, &on10, 4);
+            // DllBase (+0x18) · EntryPoint (+0x1C) · SizeOfImage (+0x20)
+            uc_mem_write(uc, k + 0x18, &modlar[i].taban, 4);
+            uint32_t sifir = 0;
+            uc_mem_write(uc, k + 0x1C, &sifir, 4);
+            uc_mem_write(uc, k + 0x20, &MODUL_BOYUTU, 4);
+            // FullDllName (+0x24) / BaseDllName (+0x2C) — UNICODE_STRING
+            uint32_t uzunluk = uint32_t(strlen(modlar[i].ad) * 2);
+            uint8_t us[8] = {0};
+            memcpy(us, &uzunluk, 2);
+            uint16_t maks = uint16_t(uzunluk + 2);
+            memcpy(us + 2, &maks, 2);
+            memcpy(us + 4, &isim_imlec, 4);
+            uc_mem_write(uc, k + 0x24, us, 8);
+            uc_mem_write(uc, k + 0x2C, us, 8);
+            for (const char* p = modlar[i].ad; *p; ++p) {
+                uint16_t c = uint16_t(uint8_t(*p));
+                uc_mem_write(uc, isim_imlec, &c, 2);
+                isim_imlec += 2;
+            }
+            uint16_t son_nul = 0;
+            uc_mem_write(uc, isim_imlec, &son_nul, 2);
+            isim_imlec += 2;
+        }
+        // PEB_LDR_DATA: Length/Initialized + üç liste başı (dairesel)
+        uint32_t uzunluk = 0x30, bir = 1;
+        uc_mem_write(uc, LDR, &uzunluk, 4);
+        uc_mem_write(uc, LDR + 4, &bir, 4);
+        uint32_t ilk = KAYIT, son_k = KAYIT + 2 * 0x40;
+        uc_mem_write(uc, LDR + 0x0C, &ilk, 4);
+        uc_mem_write(uc, LDR + 0x10, &son_k, 4);
+        uint32_t ilk8 = KAYIT + 8, son8 = KAYIT + 2 * 0x40 + 8;
+        uc_mem_write(uc, LDR + 0x14, &ilk8, 4);
+        uc_mem_write(uc, LDR + 0x18, &son8, 4);
+        uint32_t ilk10 = KAYIT + 0x10, son10 = KAYIT + 2 * 0x40 + 0x10;
+        uc_mem_write(uc, LDR + 0x1C, &ilk10, 4);
+        uc_mem_write(uc, LDR + 0x20, &son10, 4);
+        // PEB+0x0C → PEB_LDR_DATA
+        uint32_t ldr_ptr = LDR;
+        uc_mem_write(uc, Impl::PEB + 0x0C, &ldr_ptr, 4);
+        impl_->ldr_kurulu = true;
+    }
     impl_->shim_hazir = true;
     (void)pe;
+}
+
+// ── Faz-4.5 (denetim livestep-e): IAT bağlama ──────────────────────────────
+// PE'nin import tablosundaki her isimli thunk, shim stub adresiyle
+// (emülasyon belleğindeki) IAT yuvasına yazılır. Import dizini sıfırlanmış
+// (VMP-strip) hedeflerde bağlanacak yuva yoktur — dürüst boş geçilir.
+void LivestepMotor::iat_bagla(const PE32& pe) {
+    uc_engine* uc = impl_->uc;
+    impl_->iat_slot_sayisi = 0;
+    const VeriDiziniGirdisi* imp = pe.veri_dizini(1);
+    if (!imp || imp->rva == 0 || imp->boyut == 0) return;  // strip / yok
+    auto d0 = pe.rva_ham(imp->rva);
+    if (!d0) return;
+    size_t d = *d0;
+    while (d + 20 <= pe.veri.size()) {
+        uint32_t oft = 0, ft = 0;
+        memcpy(&oft, pe.veri.data() + d, 4);       // OriginalFirstThunk
+        memcpy(&ft, pe.veri.data() + d + 16, 4);   // FirstThunk
+        if (oft == 0 && ft == 0) break;            // tanımlayıcı dizisi sonu
+        uint32_t isaret = oft ? oft : ft;          // isim thunk dizisi
+        for (uint32_t k = 0; k < 4096; ++k) {  // savunma: sınırsız yürüme yok
+            auto io = pe.rva_ham(isaret + k * 4);
+            if (!io || *io + 4 > pe.veri.size()) break;
+            uint32_t thunk = 0;
+            memcpy(&thunk, pe.veri.data() + *io, 4);
+            if (thunk == 0) break;                 // dizi sonu
+            if (thunk & 0x80000000u) continue;     // ordinal — isim yok
+            auto no = pe.rva_ham(thunk + 2);       // Hint(2) atlandı → isim
+            if (!no || *no >= pe.veri.size()) continue;
+            std::string isim;
+            // NOT: thunk+2 zaten 2-bayt ipucunu (Hint) atlar; isim *no'dan
+            // başlar (burada ikinci bir +2 YOK — çift atlama hatası).
+            for (size_t q = *no;
+                 q < pe.veri.size() && isim.size() < 64; ++q) {
+                char ch = char(pe.veri[q]);
+                if (ch == 0) break;
+                isim += ch;
+            }
+            for (const auto& [va, api] : impl_->shim_adres_ad) {
+                if (api == isim) {
+                    uint32_t slot = impl_->image_base + ft + k * 4;
+                    uc_mem_write(uc, slot, &va, 4);
+                    ++impl_->iat_slot_sayisi;
+                    break;
+                }
+            }
+        }
+        d += 20;
+    }
+}
+
+// ── Faz-4.5 tanılama API'leri ──────────────────────────────────────────────
+bool LivestepMotor::bellek_oku(uint32_t va, void* cikti, size_t boyut) const {
+    return impl_->uc &&
+           uc_mem_read(impl_->uc, va, cikti, boyut) == UC_ERR_OK;
+}
+
+int LivestepMotor::iat_bagli_sayisi() const {
+    return impl_->iat_slot_sayisi;
+}
+
+bool LivestepMotor::shim_bolgesinde(uint32_t va) const {
+    return va >= Impl::K32 && va < Impl::NTDLL + 0x10000;
+}
+
+bool LivestepMotor::ldr_modul_tabani(const char* dll_adi,
+                                     uint32_t& taban) const {
+    if (!impl_->ldr_kurulu || !impl_->uc) return false;
+    uint32_t ldr = 0;
+    if (uc_mem_read(impl_->uc, Impl::PEB + 0x0C, &ldr, 4) != UC_ERR_OK ||
+        ldr == 0)
+        return false;
+    uint32_t k = 0;
+    if (uc_mem_read(impl_->uc, ldr + 0x0C, &k, 4) != UC_ERR_OK || !k)
+        return false;
+    uint32_t ilk = k;
+    for (int adim = 0; adim < 16 && k; ++adim) {
+        uint16_t uzun = 0;
+        uint32_t tampon = 0;
+        uc_mem_read(impl_->uc, k + 0x2C, &uzun, 2);   // BaseDllName.Length
+        uc_mem_read(impl_->uc, k + 0x30, &tampon, 4); // .Buffer
+        if (uzun && uzun <= 64 && tampon) {
+            std::string ad;
+            for (uint16_t q = 0; q + 1 < uzun; q += 2) {
+                uint16_t ch = 0;
+                if (uc_mem_read(impl_->uc, tampon + q, &ch, 2) != UC_ERR_OK)
+                    break;
+                if (!ch) break;
+                ad += char(tolower(uint8_t(ch)));
+            }
+            if (ad == dll_adi)
+                return uc_mem_read(impl_->uc, k + 0x18, &taban, 4) ==
+                       UC_ERR_OK;
+        }
+        uint32_t sonraki = 0;
+        if (uc_mem_read(impl_->uc, k, &sonraki, 4) != UC_ERR_OK) break;
+        if (sonraki == ilk || sonraki == 0) break;
+        k = sonraki;
+    }
+    return false;
 }
 
 // shim API çağrısı: argümanları yığıttan oku, EAX'ı belirle
@@ -364,6 +653,9 @@ void LivestepMotor::shim_cagrisi(uint32_t adres) {
     ++s.api_cagrilari[ad];
     uint32_t esp = 0;
     uc_reg_read(uc, UC_X86_REG_ESP, &esp);
+    // Faz-4.5 (denetim livestep-a): duruş tanılığı — son API + ESP kaydı
+    impl_->son_api = ad;
+    impl_->son_api_esp = esp;
     auto arg_oku = [&](int no) -> uint32_t {
         uint32_t v = 0;
         uc_mem_read(uc, esp + 4 + 4 * no, &v, 4);
@@ -543,9 +835,10 @@ LivestepSonuc LivestepMotor::kos(const LivestepAyar& ayar) {
                     impl_, LivestepMotor::Impl::PEB,
                     LivestepMotor::Impl::PEB + 0x1000);
         s.shim_notu =
-            "TEB/PEB (FS_BASE) + sahte ntdll/kernel32 + API shim "
-            "(kozvm_x32_kesif.py mimarisi, sentetik) — stub davranışları "
-            "gerçek Windows sonucu DEĞİLDİR (test kipleri)";
+            "MOCKED_EMULATION · TEB/PEB+Ldr(üçlü liste) + sahte ntdll/"
+            "kernel32 (GERÇEK IMAGE_EXPORT_DIRECTORY) + __stdcall "
+            "ret-imm16 shim'leri — stub davranışları gerçek Windows sonucu "
+            "DEĞİLDİR (sentetik test kipleri)";
     }
 
     uint32_t giris = impl_->image_base + ayar.giris_rva;
@@ -559,17 +852,61 @@ LivestepSonuc LivestepMotor::kos(const LivestepAyar& ayar) {
             e == UC_ERR_OK ? "doğal son (ret/exit)"
                            : std::string("unicorn durdu: ") + uc_strerror(e);
     }
+    // ── Faz-4.5 (denetim livestep-a): ÖLÇÜM ÖNCE, NEDEN SONRA ─────────────
+    // Hata duruşunda EIP/RVA/son-talimat-baytları/ESP/son-API kaydedilir;
+    // hiçbir nedensel atıf ("şundan durdu") bu ölçüm olmadan yazılmaz.
+    if (e != UC_ERR_OK) {
+        uint32_t eip = 0, esp = 0;
+        uc_reg_read(impl_->uc, UC_X86_REG_EIP, &eip);
+        uc_reg_read(impl_->uc, UC_X86_REG_ESP, &esp);
+        s.durus_eip = eip;
+        s.durus_esp = esp;
+        s.son_api_esp = impl_->son_api_esp;
+        s.durus_rva =
+            (eip >= impl_->image_base &&
+             eip < impl_->image_base + impl_->goruntu_boyut)
+                ? int32_t(eip - impl_->image_base)
+                : -1;
+        s.durus_shim_bolgesinde = shim_bolgesinde(eip);
+        s.son_api = impl_->son_api;
+        if (impl_->son_kod_adresi) {
+            uint8_t bayt[16] = {0};
+            if (uc_mem_read(impl_->uc, impl_->son_kod_adresi, bayt, 16) ==
+                UC_ERR_OK) {
+                for (int i = 0; i < 16; ++i) {
+                    char b[4];
+                    snprintf(b, sizeof(b), "%02x ", bayt[i]);
+                    s.durus_son_talimat += b;
+                }
+            }
+        }
+        s.durma_nedeni +=
+            " · tanı: EIP=" + hex0x(eip) + " RVA=" +
+            (s.durus_rva >= 0 ? hex0x(uint32_t(s.durus_rva))
+                              : std::string("(görüntü dışı)")) +
+            " ESP=" + hex0x(esp) + " son-talimat@" +
+            hex0x(uint32_t(impl_->son_kod_adresi)) + "=[" +
+            (s.durus_son_talimat.empty() ? "?" : s.durus_son_talimat) +
+            "] son-api=" + (s.son_api.empty() ? "-" : s.son_api) +
+            " api-esp=" + hex0x(impl_->son_api_esp) +
+            (s.durus_shim_bolgesinde ? " (durüş shim bölgesinde!)" : "");
+    }
     // EBX final
     uint32_t ebx = 0;
     uc_reg_read(impl_->uc, UC_X86_REG_EBX, &ebx);
     s.ebx_evrimi.push_back({s.talimat_sayisi, ebx});
-    s.notlar = "Unicorn 2.x livestep · V493 k4/s4 disiplini · REGPATCH=" +
+    s.ldr_kurulu = impl_->ldr_kurulu;
+    s.iat_slot_sayisi = impl_->iat_slot_sayisi;
+    s.notlar = "MOCKED_EMULATION · Unicorn 2.x livestep x86-32 (x64 yok — "
+               "dürüst sınır) · V493 k4/s4 disiplini · REGPATCH=" +
                (ayar.regpatch_var ? "açık (Δk=" + hex0x(ayar.delta_k) + ")"
                                   : std::string("kapalı")) +
                " · yumuşak sayfa " + std::to_string(impl_->yumusak_sayfa) +
                " · null-yakını " +
                std::to_string(impl_->null_yakin_isabet) +
-               " · son hata adresi " + hex0x(impl_->son_hata_adresi);
+               " · son hata adresi " + hex0x(impl_->son_hata_adresi) +
+               " · PEB→Ldr " + (impl_->ldr_kurulu ? "KURULU" : "YOK") +
+               " · IAT-yuvası " + std::to_string(impl_->iat_slot_sayisi);
     return s;
 }
 
@@ -587,6 +924,15 @@ LivestepSonuc LivestepMotor::kos(const LivestepAyar&) {
     s.kullanilabilir = false;
     s.durma_nedeni = "unicorn bağlı değil — emulator STUB (VMP_HAVE_UNICORN=0)";
     return s;
+}
+void LivestepMotor::shim_katmani_kur(const PE32&) {}
+void LivestepMotor::shim_cagrisi(uint32_t) {}
+void LivestepMotor::iat_bagla(const PE32&) {}
+bool LivestepMotor::bellek_oku(uint32_t, void*, size_t) const { return false; }
+int LivestepMotor::iat_bagli_sayisi() const { return 0; }
+bool LivestepMotor::shim_bolgesinde(uint32_t) const { return false; }
+bool LivestepMotor::ldr_modul_tabani(const char*, uint32_t&) const {
+    return false;
 }
 
 #endif

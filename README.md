@@ -28,6 +28,21 @@ her iddia regression koşusuyla yeniden üretilebilir.
 IAT rebuild'in tam kapanışı, SING 657KB şifreli blok, menü-inşa döngüsü, VMware
 backdoor (.vmx reçetesi). "Çözüldü" = regression koşusu yeşil + kanıt dosyası.
 
+## Faz 4.5 — üç-taraf denetim düzeltmeleri (20.12.2026)
+
+ChatGPT+Gemini birleşik denetim promptu (SSS-Tier Hardening): x64 tutarlılığı
+(pe32 FileAlignment opt+36 · merkezi DataDirectory · coz64 yolu), derin-imm
+TAM sayım (12/193 → 191/193), livestep __stdcall ret-imm16 + gerçek
+IMAGE_EXPORT_DIRECTORY + PEB→Ldr üçlü liste + IAT bağlama + duruş tanısı
+(ölçüm-önce) + x64 dürüst red (**MOB EP: 101831 'doğal son' → 300001 bütçe —
+stdcall stack kayması ölçümlü kök neden**), LayerEngine GERÇEK iş kuyruğu
+(sha-dedup + çözülen katmanda yeniden analiz: MOB 537 anti-analiz bulgusu +
+2 iç string tablosu), FunctionAnalyzer (.pdata kesin sınır · ret/dolgu
+doğrulaması · belirsiz_sinir bayrağı · sabit-dallanma adayı · çağrı
+grafiği), koruma menüsü 5 kanonik durum (Confirmed | Static candidate |
+Historical fixture evidence | Unknown | Not detected) + FunctionAnalyzer
+bağlantısı. 235/235 test.
+
 ## SSS-Tier oturumu (19.12.2026)
 
 universalObfusPublicSrc (VMProtect 3.5.1 tabanlı protector kaynağı, ZIP
@@ -52,7 +67,7 @@ git clone https://github.com/0xByteDeveloper/WorkSpace_2 && cd WorkSpace_2
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
       -DUNICORN_HINT=/path/to/unicorn-install   # opsiyonel
 cmake --build build -j
-ctest --test-dir build                          # 55 test (birim+entegrasyon+regresyon)
+ctest --test-dir build                          # 235 test (birim+entegrasyon+regresyon)
 ```
 
 Unicorn derlemesi:
@@ -94,7 +109,7 @@ cd build
 ├── include/vmp/            # genel başlıklar
 ├── knowledge/              # YAML bilgi tabanı (imzalar, lzma, oep, altın, tohum,
 │                           # okv, anti_vm, anti_debug, integrity_keys, samples…)
-├── tests/                  # 55 test: birim + entegrasyon (R1-R6) + fixtures/
+├── tests/                  # 235 test: birim + entegrasyon (R1-R6) + fixtures/
 ├── runtime/                # kalkan_v529*.c, kalkan_inject.c, bd_test.c (Windows)
 ├── legacy/                 # DONDURULMUŞ referans: kanonik Python (vmp394) + koz zinciri
 ├── tools/                  # fetch_fixtures.sh, check_duplicates.py

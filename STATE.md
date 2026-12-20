@@ -12,6 +12,24 @@
 | (bu oturum) 965eaf5 | **B1.1**: pe32.cpp x64 FileAlignment opt+36 (eski: opt+32=SectionAlignment); koruma/anti_analiz/idata elle opt+96 → merkezi pe.veri_dizini(); anti_analiz/layer_engine/function_analyzer pe.x64→coz64 yolu; coz_tek(bool x64). PE32+ sentetik test başlığı spesifikasyona düzeltildi (eski test bug'ı gizliyordu) | 189/189 |
 | (bu oturum) 9ab412b | **B1.2**: referanssiz.cpp derin-imm TAM benzersiz set — 12/193 → **191/193** (IMGUIM canlı; Python V474 175/182 oran-paritesi) | 190/190 |
 | (bu oturum, sıradaki) | **B1.3**: livestep __stdcall ret-imm16 (tek mekanizma — hook ESP'ye dokunmaz); GERÇEK MZ/PE + IMAGE_EXPORT_DIRECTORY; PEB→Ldr üçlü dairesel liste (3 modül); IAT bağlama (7 yuva MOB); duruş tanısı (ölçüm-önce: EIP/RVA/son-talimat/ESP/son-api); MOCKED_EMULATION etiketi; x64 dürüst red. **MOB EP: 101831 'doğal son' → 300001 (bütçe) — stdcall stack kayması 101K duruşun ölçülmüş kök nedeni** | 213/213 |
+| (bu oturum) 5eae299 | **B2.1**: LayerEngine GERÇEK iş kuyruğu (std::deque; sha256 dedup + derinlik/512-düğüm sınırı; çözülen katmanda YENİDEN analiz: anti-analiz 537 bulgu + 2 iç string tablosu MOB; iç içe LZMA; FunctionAnalyzer); 'encrypted-or-compressed (unresolved)' dürüst etiketi; boru.cpp [KATMAN] aşaması + katman_grafigi.json. GİZLİ BUG: ifadede json() çift çağrısı → iki geçici → begin/end farklı tampon → length_error (boru.cpp + main.cpp). native-code hipotezine entropi koşulu (rastgele bayt FP'si) | 220/220 |
+| (bu oturum) a1b19cd | **B2.2**: FunctionAnalyzer — e8_set döngü dışı; x64 .pdata kesin sınır; ret/dolgu sınır doğrulaması + belirsiz_sinir bayrağı (MOB 3472 fonksiyonda 1285); sabit-dallanma adayı (xor/sub r,r + jcc); çağrı grafiği (MOB 18021 kenar); disasm Talimat.mnemonik dolduruldu; koruma menüsü 5 kanonik durum + Function Inventory satırı (menü↔analiz bağlantısı kapandı) | 235/235 |
+| (bu oturum) | **B2.3**: anti_analiz — her bulgu 'doğrusal süpürme (CFG erişilebilirliği doğrulanmadı)' notu taşır; TEKİL CPUID → medium/informational (≥2 veya VM-akışı → high) | 235/235 |
+
+## BÖLÜM 2.4 — ölçüm farkları kök-neden analizi (dürüst tablo — otomatik tamamlandı SAYILMAZ)
+
+| Ölçüm | C++ (bugün, kanıtlı) | Kampanya referansı | Durum / kök-neden |
+|---|---|---|---|
+| Tohum dispatch site (IMGUIM .Okv) | **824** (ölçüldü; KB karşılaştırması zaten raporda: sapma %−0.1, bant içi) | 825 (imzalar_v2.yaml okv) | AÇIK — 1 site. Tarama desen-sınıfına bağlı aday kümesi farkı adayı; kampanya ölçümü yeniden üretilemiyor (legacy Python DONDURULMUŞ — izleme modülü eksik, koşulamaz). Sapma %0.12 → pratik etkisiz; kapatma yeni bir fixture-ölçümü gerektirir |
+| OKV referanssız import (IMGUIM) | **262** (okv.yaml `referanssiz_import_girdisi: 262` — C++ ölçümü KB'ye işli) | 266 (Python V477 kampanyası) | AÇIK — 4 girdi. Kök-neden hipotezi: Python aday kümesi doğrulama filtresinden geçmeyen 4 girdiyi de sayıyordu (yinelenen T / aralık dışı). Kanıtlanamaz: V477 çevrimi koşulamaz. 262, C++ doğrulama zincirinin kanıtlı sonucudur |
+| IDATA yuva/isim (SING) | **186 yuva / 164 isim** (ölçüldü) | 168/168 (V479) | AÇIK — 18 fazla yuva + 4 eksik isim. Hipotez: yuva taraması penceresi kampanyadan geniş (IAT-dışı yuvaları da sayıyor — 186>168); isim çözümü 4 yuvayı eşleyemiyor (164<168). Düzeltme, pencereyi kampanya ölçümüyle kalibre etmeyi gerektirir — ölçüm kanıtı olmadan daraltma YAPILMADI (veri uydurma riski) |
+| derin-imm benzersizlik (IMGUIM) | **191/193** (B1.2 ile KAPANDI) | 175/182 (Python V474) | KAPANDI — TAM sayım tasarımı; oran paritesi 0.99 vs 0.96 |
+| GF(2) çözücü | 1000/1000 sentetik (korundu) | — | KORUNDU — gerçek fixture'ta tablo negatifi dürüstçe raporlanıyor (G2) |
+
+**Disiplin:** Bu üç açık fark sub-yüzde ölçüm deltalarıdır; hiçbiri işlevi
+engellemez. Kapatma yalnızca (a) kampanya ölçümünün yeniden üretilebilir
+olmasıyla ya da (b) yeni bağımsız fixture kanıtıyla yapılır — tahminle sayı
+eşleme (veri uydurma) YASAK.
 
 ## 1. Bu oturumda bitenler (hepsi push'lu — sırayla)
 

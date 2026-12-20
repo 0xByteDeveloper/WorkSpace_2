@@ -73,7 +73,7 @@ void bulgu_ekle(std::vector<AntiBulgu>& out, const char* kategori,
                 const char* aile, const char* katman, uint32_t dst_rva,
                 int adet, std::vector<uint32_t> konumlar, const char* guven,
                 const char* kaynak, const std::string& kampanya,
-                const char* notlar) {
+                const std::string& notlar) {
     if (adet == 0) return;  // dürüst: 0 sayım → bulgu satırı üretme
     AntiBulgu b;
     b.kategori = kategori;
@@ -85,7 +85,12 @@ void bulgu_ekle(std::vector<AntiBulgu>& out, const char* kategori,
     b.guven = guven;
     b.kaynak = kaynak;
     b.kampanya = kampanya;
-    b.notlar = notlar;
+    // Faz-4.5 (denetim B6): tarama-yöntemi dürüst notu — katman_tara
+    // DOĞRUSAL süpürme yapar; bulgunun CFG'den ERİŞİLEBİLİR olduğu
+    // doğrulanMADI (ölü kod/veri içinde de olabilir).
+    b.notlar =
+        notlar +
+        " · tarama: doğrusal süpürme (CFG erişilebilirliği doğrulanmadı)";
     out.push_back(std::move(b));
 }
 
@@ -172,11 +177,21 @@ void katman_tara(std::vector<AntiBulgu>& bulgular, const Bytes& katman_veri,
                               "kullanımı — VMP CPUID kontrolleri VM-akış "
                               "bölgesindedir") +
             " · " + mod_notu(ham_n, n);
+        // Faz-4.5 (denetim B6): TEKİL CPUID tek başına anti-VM KANITI
+        // DEĞİL — CPUID genel-amaçlı da kullanılır (sistem bilgisi, memcpy
+        // yayılımı). ≥2 adet VEYA VM-akışı bölgesi → high (kampanya çapası);
+        // tekil özgün-kod → medium (informational).
+        bool coklu_veya_vm = n >= 2 || vm_akisi;
+        std::string seviye =
+            talimat_hazir ? (coklu_veya_vm ? "high" : "medium") : guven;
+        if (talimat_hazir && !coklu_veya_vm)
+            notlar += " · TEKİL CPUID — informational (genel-amaçlı kullanım "
+                      "olasılığı açık)";
         bulgu_ekle(
             bulgular, "anti-vm", "CPUID talimatı (hypervisor kontrolü adayı)",
-            katman.c_str(), dst_rva, n, k, talimat_hazir ? "high" : guven,
+            katman.c_str(), dst_rva, n, k, seviye.c_str(),
             "runtime/core.cc:264-272 — __cpuid yaprak 1, ECX bit 31",
-            kampanya_cpuid, notlar.c_str());
+            kampanya_cpuid, notlar);
     }
     {
         auto [n, k] = vmxh_sayim(katman_veri);

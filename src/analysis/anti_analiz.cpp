@@ -310,6 +310,19 @@ void katman_tara(std::vector<AntiBulgu>& bulgular, const Bytes& katman_veri,
 
 }  // namespace
 
+// Faz-4.5: LayerEngine kuyruğu için dış tarama — aynı talimat-doğrulamalı
+// motor (katman_tara), PE bağlamı olmadan. Kampanya dizeleri genel referans.
+std::vector<AntiBulgu> katman_tara_dis(const Bytes& icerik, uint32_t dst_rva,
+                                       const std::string& katman_adi,
+                                       bool x64_kip) {
+    std::vector<AntiBulgu> bulgular;
+    katman_tara(bulgular, icerik, dst_rva, katman_adi,
+                "anti_vm.yaml bacak-1 (katman taraması — genel referans)",
+                "anti_debug.yaml 13-kontrol haritası (katman taraması)",
+                x64_kip);
+    return bulgular;
+}
+
 AntiAnalizRapor anti_analiz(const PE32& pe, const KB& kb) {
     AntiAnalizRapor r;
     TespitRapor t = tespit_asamasi(pe, kb);

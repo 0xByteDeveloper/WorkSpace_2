@@ -2,6 +2,8 @@
 #include "vmp/core/hexutil.hpp"
 #include "vmp/diagnostics/boru.hpp"
 
+#include "vmp/analysis/layer_engine.hpp"
+
 #include <cstring>
 #include <sys/stat.h>
 
@@ -57,6 +59,7 @@ std::string Asamalar::etiketler() const {
     ekle("okv", okv);
     ekle("idata", idata);
     ekle("strings", strings);
+    ekle("katman", katman);
     return s;
 }
 
@@ -360,6 +363,24 @@ BoruSonuc boru_hatti(const std::string& girdi_yolu, const Asamalar& asamalar,
                 std::to_string(r.segment_sayisi) + " segment · bilinen %" +
                 std::to_string(int(r.bilinen_oran * 10) / 10.0) +
                 " (V488 modeli) · " + r.bolge_notu);
+        }
+        // ── Faz-4.5 (denetim B4): LayerEngine iş kuyruğu — katman grafiği ──
+        if (asamalar.katman) {
+            LayerEngineRapor le = layer_engine_calistir(pe, kb);
+            s.ozet_satirlari.push_back(
+                "[KATMAN] " + le.teshis + " · " +
+                std::to_string(le.dugumler.size()) + " düğüm · derinlik " +
+                std::to_string(le.maks_ulasilan_derinlik) + " · kuyruk " +
+                std::to_string(le.islenen_oge) + " öge (dedup " +
+                std::to_string(le.sha_dedup) + ")");
+            for (const auto& satir : le.ozet_satirlari)
+                s.ozet_satirlari.push_back("  " + satir);
+            // Faz-4.5: json() TEK çağrılır — ifadede iki kez çağırmak İKİ
+            // ayrı geçici üretir; begin()/end() farklı tamponlardan gelip
+            // vektör aralık kurucusunda dev boyut (length_error) üretirdi.
+            std::string katman_json = le.json();
+            s.ciktilar["katman_grafigi.json"] =
+                Bytes(katman_json.begin(), katman_json.end());
         }
     } catch (const HataRaporu& e) {
         s.hata = true;

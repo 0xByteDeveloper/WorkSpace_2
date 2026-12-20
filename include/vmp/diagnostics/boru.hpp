@@ -23,6 +23,7 @@ struct Asamalar {
     bool okv = true;
     bool idata = true;
     bool strings = true;
+    bool katman = true;   // Faz-4.5: LayerEngine iş kuyruğu (katman grafiği)
 
     static Asamalar hepsi() { return Asamalar{}; }
     static Asamalar yalniz(const std::string& ad);

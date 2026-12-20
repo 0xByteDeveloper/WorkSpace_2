@@ -408,7 +408,9 @@ static int komut_analyze(int argc, char** argv) {
                         mkdir(guncel.c_str(), 0755);
                 }
             }
-            vmp::Bytes j = vmp::Bytes(le.json().begin(), le.json().end());
+            std::string le_json = le.json();  // Faz-4.5: tek cagri (cift
+            // gecici begin/end farkli tamponlardan gelip length_error)
+            vmp::Bytes j = vmp::Bytes(le_json.begin(), le_json.end());
             vmp::dosya_yaz(kum + "/katman_grafigi.json", j);
             std::string rapor = "vmp-suite ANALIZ RAPORU\n=====================\n"
                                 "girdi: " + dosya + "\nsha256: " + sha +

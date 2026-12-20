@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/z/my-project/work/WorkSpace_2/build-asan/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

@@ -51,4 +51,11 @@ struct AntiAnalizRapor {
 /// Paketli değilse: raw .text taraması.
 AntiAnalizRapor anti_analiz(const PE32& pe, const KB& kb);
 
+/// Faz-4.5 (LayerEngine kuyruğu): serbest tampon üzerinde talimat-
+/// doğrulamalı anti-analiz taraması (PE bağlamı gerektirmez — katman
+/// içeriği için; kanıt üretir, hüküm vermez).
+std::vector<AntiBulgu> katman_tara_dis(const Bytes& icerik, uint32_t dst_rva,
+                                       const std::string& katman_adi,
+                                       bool x64_kip);
+
 }  // namespace vmp

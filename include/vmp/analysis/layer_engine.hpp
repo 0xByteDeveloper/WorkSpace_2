@@ -68,6 +68,13 @@ struct LayerEngineRapor {
     std::string teshis_guveni;
     int lzma_cozulen = 0;
     int maks_ulasilan_derinlik = 0;
+    // ── Faz-4.5 (denetim B4): gerçek iş kuyruğu ölçümleri ────────────────
+    int islenen_oge = 0;        // kuyruktan çekilip işlenen öge sayısı
+    int sha_dedup = 0;          // sha256 tekrar/döngü korumasına takılan
+    int ic_lzma_cozulen = 0;    // iç içe (katman içinde) çözülen LZMA
+    int ic_string_tablosu = 0;  // katman içinde bulunan string havuzu tablosu
+    int ic_antianaliz_bulgu = 0;  // katmanlarda talimat-doğrulamalı bulgu
+
     std::map<std::string, int> tur_sayimlari;
     std::vector<std::string> ozet_satirlari;
 

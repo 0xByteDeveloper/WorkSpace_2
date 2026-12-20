@@ -120,7 +120,9 @@ FunctionAnalyzerRapor fonksiyon_analizi(
     // ── 1) fonksiyon başlangıçları ─────────────────────────────────────────
     // a) doğrudan e8 hedefleri (decoded text içinde)
     std::set<uint32_t> baslangiclar;
-    auto tal_hepsi = disasm::coz(text, mt->va, 0);
+    // Faz-4.5 (denetim B3): mimariye göre coz/coz64.
+    auto tal_hepsi = pe.x64 ? disasm::coz64(text, mt->va, 0)
+                            : disasm::coz(text, mt->va, 0);
     for (const auto& t : tal_hepsi) {
         if (!t.gecerli) continue;
         if (t.cagri_mi && t.hedef_biliniyor &&

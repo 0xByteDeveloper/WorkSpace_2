@@ -59,9 +59,9 @@ std::vector<Talimat> coz64(const Bytes& veri, uint64_t bas_va,
                            size_t maks_talimat = 0);
 
 /// Belirli ofsette TEK talimat çöz (dispatch-site yürüyüşü için).
-/// Geçersizse gecerli=false döner.
+/// Geçersizse gecerli=false döner. x64=true → LONG_64 kip (Faz-4.5).
 Talimat coz_tek(const uint8_t* veri, size_t boyut, size_t ofset,
-                uint64_t va);
+                uint64_t va, bool x64 = false);
 
 /// Talimat listesinde anlamsal süzgeç: koşulu sağlayan talimatların
 /// ofsetlerini döndürür (talimat-doğrulamalı sayaçlar için).

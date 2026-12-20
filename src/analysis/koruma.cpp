@@ -249,14 +249,13 @@ KorumaRapor koruma_analizi(const PE32& pe, const KB& kb) {
             if (x.tur == tur && x.bulundu) tb = &x;
         return tb;
     };
-    // DataDirectory okuyucu (PE32 opsiyonel başlık; directory[i] → {rva, boyut})
+    // DataDirectory okuyucu — Faz-4.5 (denetim B2): MERKEZİ pe.veri_dizini().
+    // Eski kod elle opt+96 hesaplıyordu → PE32+ (opt+112) hedeflerde yanlış
+    // dizin okunuyordu. directory[i] → {rva, boyut}
     auto dd_oku = [&](int dizin_no) -> std::pair<uint32_t, uint32_t> {
-        size_t dd = size_t(pe.e_lfanew) + 24 + 96 + size_t(dizin_no) * 8;
-        if (dd + 8 > pe.veri.size()) return {0, 0};
-        uint32_t rva, boy;
-        memcpy(&rva, pe.veri.data() + dd, 4);
-        memcpy(&boy, pe.veri.data() + dd + 4, 4);
-        return {rva, boy};
+        const VeriDiziniGirdisi* g = pe.veri_dizini(dizin_no);
+        if (!g) return {0, 0};
+        return {g->rva, g->boyut};
     };
     // anti-analiz sayımları (talimat-düzeyi kanıt)
     int dbg_bulgu_adet = 0, vm_bulgu_adet = 0;

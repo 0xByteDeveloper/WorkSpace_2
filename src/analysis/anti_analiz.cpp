@@ -108,7 +108,7 @@ std::string akis_katmani(const PE32& pe, uint32_t dst_rva) {
 void katman_tara(std::vector<AntiBulgu>& bulgular, const Bytes& katman_veri,
                  uint32_t dst_rva, const std::string& katman,
                  const std::string& kampanya_cpuid,
-                 const std::string& kampanya_dr) {
+                 const std::string& kampanya_dr, bool x64_kip) {
     bool vm_akisi = katman.find("vm-akışı") != std::string::npos;
     const char* guven = vm_akisi ? "low" : "medium";
 
@@ -119,8 +119,14 @@ void katman_tara(std::vector<AntiBulgu>& bulgular, const Bytes& katman_veri,
     // kalır. Zydis yoksa ham-bayt sayımı kullanılır (üst sınır — dürüst not).
     bool talimat_hazir = disasm::hazir();
     std::vector<disasm::Talimat> tal;
+    // Faz-4.5 (denetim B3): mimariye göre coz/coz64 - PE32+ hedeflerde
+    // artık 64-bit kip çözülüyor (eski kod hep x86 çözüyordu).
     if (talimat_hazir && !katman_veri.empty())
-        tal = disasm::coz(katman_veri.data(), katman_veri.size(), dst_rva);
+        tal = x64_kip
+                  ? disasm::coz64(katman_veri.data(), katman_veri.size(),
+                                  dst_rva)
+                  : disasm::coz(katman_veri.data(), katman_veri.size(),
+                                dst_rva);
     auto talimat_say = [&](bool (*kosul)(const disasm::Talimat&)) {
         int adet = 0;
         std::vector<uint32_t> konumlar;
@@ -311,26 +317,22 @@ AntiAnalizRapor anti_analiz(const PE32& pe, const KB& kb) {
     r.paketli = t.packed_mi();
 
     // ── Import dizini yan-kanıtı: RVA=0 → import koruması göstergesi ───────
+    // Faz-4.5 (denetim B2): merkezi pe.veri_dizini(1) — eski kod elle
+    // opt+96 hesaplıyordu → PE32+ (opt+112) hedeflerde yanlış dizin.
     {
-        const Bytes& v = pe.veri;
-        size_t dd = size_t(pe.e_lfanew) + 24 + 96 + 8;  // directory[1]: import
-        if (dd + 8 <= v.size()) {
-            uint32_t rva, boy;
-            memcpy(&rva, v.data() + dd, 4);
-            memcpy(&boy, v.data() + dd + 4, 4);
-            if (rva == 0 && boy == 0) {
-                r.import_dizini_yok = true;
-                AntiBulgu b;
-                b.kategori = "anti-analiz-yan-kanıt";
-                b.yontem_ailesi = "Import dizini yok (RVA=0, boyut=0)";
-                b.katman = "raw";
-                b.guven = "medium";
-                b.kaynak = "core.h:11 cpImportProtection (0x200) etkisi";
-                b.kampanya = "Y17/OKV — referanssız import kırma zinciri";
-                b.notlar = "statik import çözümleme imkânsız — çözüm okv "
-                           "aşamasında (referanssız import kırma)";
-                r.bulgular.push_back(std::move(b));
-            }
+        const VeriDiziniGirdisi* imp = pe.veri_dizini(1);
+        if (imp && imp->rva == 0 && imp->boyut == 0) {
+            r.import_dizini_yok = true;
+            AntiBulgu b;
+            b.kategori = "anti-analiz-yan-kanıt";
+            b.yontem_ailesi = "Import dizini yok (RVA=0, boyut=0)";
+            b.katman = "raw";
+            b.guven = "medium";
+            b.kaynak = "core.h:11 cpImportProtection (0x200) etkisi";
+            b.kampanya = "Y17/OKV — referanssız import kırma zinciri";
+            b.notlar = "statik import çözümleme imkânsız — çözüm okv "
+                       "aşamasında (referanssız import kırma)";
+            r.bulgular.push_back(std::move(b));
         }
     }
 
@@ -342,7 +344,7 @@ AntiAnalizRapor anti_analiz(const PE32& pe, const KB& kb) {
                          pe.veri.begin() + mt->ham + mt->rsz);
             katman_tara(r.bulgular, katman, mt->va, "raw-özgün",
                         "anti_vm.yaml bacak-1 (CPUID sabit siteleri)",
-                        "anti_debug.yaml 13-kontrol haritası");
+                        "anti_debug.yaml 13-kontrol haritası", pe.x64);
         }
     } else {
         // ── Paketli: LZMA çöz → decoded katman taraması (katmanlı algıla) ──
@@ -355,7 +357,7 @@ AntiAnalizRapor anti_analiz(const PE32& pe, const KB& kb) {
                 katman_tara(r.bulgular, icerik, dst, katman,
                             "anti_vm.yaml bacak-1: MOB 2 sabit site (RVA "
                             "0x3d164a/0x71a33d) — V523/V524 çift-site kesme",
-                            "anti_debug.yaml 13-kontrol haritası (V525-V528)");
+                            "anti_debug.yaml 13-kontrol haritası (V525-V528)", pe.x64);
             }
         } catch (const HataRaporu&) {
             // LZMA çözülemedi — dürüst rapor, raw tarama yapılmaz (gürültü)

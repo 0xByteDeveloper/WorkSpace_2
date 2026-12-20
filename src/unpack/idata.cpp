@@ -529,7 +529,9 @@ IdataRapor idata_asamasi(const PE32& pak_pe, const Bytes& pak_veri,
     {
         uint32_t e;
         memcpy(&e, veri.data() + 0x3c, 4);
-        uint32_t dd = e + 24 + 96;
+        // Faz-4.5 (denetim B2): DD tabanı mimariden gelir (PE32: opt+96,
+        // PE32+: opt+112) - elle sabit yerine çözülmüş başlık alanları.
+        uint32_t dd = fu_pe.opt_ofset + (fu_pe.x64 ? 112u : 96u);
         uint32_t image_base;
         memcpy(&image_base, veri.data() + e + 24 + 28, 4);
         const Bolum* tls_bolum = fu_pe.bolum(".tls");

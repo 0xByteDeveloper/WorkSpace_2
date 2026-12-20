@@ -61,12 +61,14 @@ std::string json_kacis(const std::string& s) {
 
 /// Katman içeriği sınıflandırma hipotezleri (bulgu üretmez — hipotez üretir).
 void icerik_hipotezleri(const Bytes& icerik, double ent,
-                        std::vector<KatmanHipotez>& out) {
+                        std::vector<KatmanHipotez>& out, bool x64_kip) {
     if (icerik.empty()) return;
     // 1) kod-benzeri: talimat yoğunluğu (Zydis ile; yoksa hipotez üretme)
     if (disasm::hazir() && icerik.size() >= 64) {
         size_t maks = std::min<size_t>(icerik.size(), 8192);
-        auto tal = disasm::coz(icerik.data(), maks, 0, 4096);
+        // Faz-4.5 (denetim B3): mimariye göre coz/coz64.
+        auto tal = x64_kip ? disasm::coz64(icerik.data(), maks, 0, 4096)
+                           : disasm::coz(icerik.data(), maks, 0, 4096);
         size_t gecerli = 0;
         for (const auto& t : tal)
             if (t.gecerli) ++gecerli;
@@ -134,7 +136,7 @@ LayerEngineRapor layer_engine_calistir(const PE32& pe, const KB& kb,
             d.sha256 = sha256_hex(icerik);
             d.entropi = disasm::entropi(icerik.data(),
                                         std::min<size_t>(icerik.size(), 1 << 20));
-            icerik_hipotezleri(icerik, d.entropi, d.hipotezler);
+            icerik_hipotezleri(icerik, d.entropi, d.hipotezler, pe.x64);
         }
         // bölüm sınıf hipotezleri (yapısal kanıt)
         if (b.ad == ".text" && b.rsz > 0) {
@@ -237,7 +239,7 @@ LayerEngineRapor layer_engine_calistir(const PE32& pe, const KB& kb,
                         break;
                     }
                 }
-                icerik_hipotezleri(it->second, d.entropi, d.hipotezler);
+                icerik_hipotezleri(it->second, d.entropi, d.hipotezler, pe.x64);
                 r.dugumler.push_back(std::move(d));
                 r.olaylar.push_back(
                     "lzma çözüldü: dst=" + hex0x(akis.dst_rva) + " (" +

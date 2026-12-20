@@ -164,10 +164,13 @@ std::vector<Talimat> coz64(const Bytes& veri, uint64_t bas_va,
 }
 
 Talimat coz_tek(const uint8_t* veri, size_t boyut, size_t ofset,
-                uint64_t va) {
+                uint64_t va, bool x64_kip) {
     Talimat t;
     if (veri == nullptr || ofset >= boyut) return t;
-    talimat_siniflandir(decoder_32(), veri, boyut, ofset, va, t);
+    if (x64_kip)
+        talimat_siniflandir(decoder_64(), veri, boyut, ofset, va, t);
+    else
+        talimat_siniflandir(decoder_32(), veri, boyut, ofset, va, t);
     if (!t.gecerli) {
         t.va = va;
         t.ofset = ofset;
@@ -196,7 +199,7 @@ std::vector<Talimat> coz64(const uint8_t*, size_t, uint64_t, size_t) {
 }
 std::vector<Talimat> coz(const Bytes&, uint64_t, size_t) { return {}; }
 std::vector<Talimat> coz64(const Bytes&, uint64_t, size_t) { return {}; }
-Talimat coz_tek(const uint8_t*, size_t, size_t, uint64_t) { return {}; }
+Talimat coz_tek(const uint8_t*, size_t, size_t, uint64_t, bool) { return {}; }
 std::vector<size_t> suz(const std::vector<Talimat>&, bool (*)(const Talimat&)) {
     return {};
 }

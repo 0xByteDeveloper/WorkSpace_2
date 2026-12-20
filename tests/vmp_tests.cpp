@@ -1208,8 +1208,13 @@ static void test_faz1(const std::string& kok, const KB& kb) {
         memcpy(f.data() + opt + 16, &ep, 4);
         uint64_t base = 0x140000000ULL;  // tipik x64 taban
         memcpy(f.data() + opt + 24, &base, 8);
-        uint32_t hizalama = 0x200;
-        memcpy(f.data() + opt + 32, &hizalama, 4);
+        // Faz-4.5 (B1): PE spesifikasyonu — opt+32=SectionAlignment (0x1000),
+        // opt+36=FileAlignment (0x200). Eski test tek 'hizalama' değerini
+        // opt+32'ye yazıyordu: eski kodun opt+32 okuma hatasını gizliyordu.
+        uint32_t sec_hizalama = 0x1000;
+        memcpy(f.data() + opt + 32, &sec_hizalama, 4);
+        uint32_t dosya_hiz = 0x200;
+        memcpy(f.data() + opt + 36, &dosya_hiz, 4);
         // DataDirectory[6] (Debug): rva=0x3000 boy=0x1C → PE32+ opt+112'de
         uint32_t dd6[2] = {0x3000, 0x1C};
         memcpy(f.data() + opt + 112 + 6 * 8, dd6, 8);
@@ -1229,6 +1234,12 @@ static void test_faz1(const std::string& kok, const KB& kb) {
                     "PE32+ sentetik: x64 kabul (eski kod reddediyordu)");
             KONTROL(pe.goruntu_tabani64 == 0x140000000ULL,
                     "PE32+ ImageBase 8-bayt okundu");
+            // Faz-4.5 (B1) regresyon: FileAlignment HER mimaride opt+36'dan.
+            // Eski kod x64'te opt+32 okuyordu → 0x1000 (SectionAlignment)
+            // bulup bölüm malzemeleştirmesini yanlış hizalıyordu.
+            KONTROL(pe.dosya_hizalama == 0x200,
+                    "PE32+ FileAlignment opt+36=0x200 (B1: eski kod "
+                    "opt+32=SectionAlignment okuyordu)");
             KONTROL(pe.veri_dizinleri.size() == 16,
                     "DataDirectory 16 giriş merkezi parse");
             const VeriDiziniGirdisi* dd = pe.veri_dizini(6);
@@ -1240,6 +1251,12 @@ static void test_faz1(const std::string& kok, const KB& kb) {
                 auto t = disasm::coz64(kod, 0x140001000ULL);
                 KONTROL(t.size() == 1 && t[0].gecerli && t[0].boyut == 5,
                         "zydis x64: mov [rsp+8],rbx çözüldü");
+                // Faz-4.5: coz_tek x64 kipi (REX.W önekli talimat 1-bayt
+                // sanılmamalı)
+                auto tk = disasm::coz_tek(kod.data(), kod.size(), 0,
+                                          0x140001000ULL, true);
+                KONTROL(tk.gecerli && tk.boyut == 5,
+                        "coz_tek(x64=true): REX.W talimat tam uzunluk çözüldü");
             }
         } catch (const PEHata& e) {
             KONTROL(false, std::string("PE32+ hata: ") + e.what());

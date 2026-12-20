@@ -44,15 +44,18 @@ PE32::PE32(Bytes veri_) : veri(std::move(veri_)) {
     x64 = (opt_sihirli == 0x20b);
     ep_rva = rd32(v, opt_ofset + 16);
     if (x64) {
-        // PE32+: ImageBase opt+24 (8 bayt); SectionAlignment opt+32.
+        // PE32+: ImageBase opt+24 (8 bayt).
         goruntu_tabani64 = rd64(v, opt_ofset + 24);
         goruntu_tabani = uint32_t(goruntu_tabani64);
-        dosya_hizalama = rd32(v, opt_ofset + 32);
     } else {
         goruntu_tabani = rd32(v, opt_ofset + 28);
         goruntu_tabani64 = goruntu_tabani;
-        dosya_hizalama = rd32(v, opt_ofset + 36);
     }
+    // Faz-4.5 (denetim B1): FileAlignment HER İKİ mimaride opt+36'dadır
+    // (PE format spesifikasyonu). Eski kod x64 dalında opt+32'yi — ki
+    // SectionAlignment'dir (tipik 0x1000) — dosya hizalaması sanıyordu;
+    // x64 bölüm malzemeleştirmesi yanlış hizalı boyut üretiyordu.
+    dosya_hizalama = rd32(v, opt_ofset + 36);
     if (dosya_hizalama == 0) dosya_hizalama = 0x200;
     dll = (karakteristik & 0x2000) != 0;
 

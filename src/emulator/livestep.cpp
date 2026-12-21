@@ -1537,7 +1537,9 @@ LivestepSonuc LivestepMotor::kos(const LivestepAyar& ayar) {
 
 struct LivestepMotor::Impl {};
 
-LivestepMotor::LivestepMotor() : impl_(new Impl) { impl_->motor = this; }
+// stub yolda Impl BOŞTUR (unicorn yok) — motor geri-çağrısı kurulamaz;
+// kurucu yalnız boş Impl ayırır (6e35217'de kalan derleme hatası).
+LivestepMotor::LivestepMotor() : impl_(new Impl) {}
 LivestepMotor::~LivestepMotor() { delete impl_; }
 bool LivestepMotor::gorsel_kur(const PE32&, const std::map<uint32_t, Bytes>&) {
     return false;

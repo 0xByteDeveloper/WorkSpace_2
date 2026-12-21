@@ -81,16 +81,28 @@ cmake -S unicorn -B unicorn/build -DCMAKE_INSTALL_PREFIX=$PWD/unicorn-install \
 
 ```bash
 cd build
-./vmp_tool unpack ../tests/fixtures/metin2-mobware-v3.dll   # tam boru hattı
-./vmp_tool matris --kok ..                                   # R1: 5/5 teşhis
+./vmp_tool analyze <dosya>          # katman grafiği + koruma + anti-analiz +
+                                    # SÜRÜM PROFİLİ + BÜTÜNLÜK/CRC + 13+5
+                                    # anti-analiz envanteri + File-corrupted
+                                    # üç-durum (P0/P1 entegrasyon)
+./vmp_tool unpack <dosya> [--strip-vmp]   # tam boru hattı: ... + [BÜTÜNLÜK] +
+                                    # [STRINGS-EVRENSEL] (CYCLE+DIRECTORY) +
+                                    # [İAT-ZİNCİRİ] (find_xfers→StubEmu→.iat→
+                                    # FULLUNPACK_v4) + STRIPPED.exe
+./vmp_tool verify <dosya>           # kapalı döngü + otomatik File-corrupted
+                                    # gözcüsü (üç-durum emülasyon bölümü)
+./vmp_tool lift <dosya>             # vmenter → semantik IR (.vasm/_native.c)
+./vmp_tool matris --kok ..          # R1: 5/5 teşhis
 ./vmp_tool kozcrc <loader.exe> [--tablo 0x4236ed] [--seed 0x66d152a1] [--duzelt out.exe]
-./vmp_tool delta-k                                           # Δk bütünlük tablosu
-./vmp_tool info <dosya>                                      # PE + teşhis + CRC özeti
-./vmp_tool livestep-durum                                    # unicorn motoru durumu
+./vmp_tool delta-k                  # Δk bütünlük tablosu
+./vmp_tool info <dosya>             # PE + teşhis + CRC özeti
+./vmp_tool livestep-durum           # unicorn motoru durumu
 ```
 
 Çıktılar `out/<girdi-sha256>/` kum havuzunda: `unpacked.exe`, `FULLUNPACK.exe`,
-`FULLUNPACK_v3.exe`, `referanssiz_import.json`, `tohum_siteleri.json`, `rapor.txt`.
+`FULLUNPACK_v3.exe`, `FULLUNPACK_v4.exe` (.iat inşalı), `STRIPPED.exe`,
+`referanssiz_import.json`, `tohum_siteleri.json`, `butunluk.json`,
+`file_corrupted.json`, `katman_grafigi.json`, `rapor.txt`.
 
 ## Ağaç
 

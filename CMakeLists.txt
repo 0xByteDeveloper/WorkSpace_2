@@ -66,15 +66,20 @@ endif()
 
 # ── zydis (gerçek x86/x86-64 disassembler; yoksa disasm modülü geri düşer) ───
 set(ZYDIS_HINT "" CACHE PATH "zydis kurulum prefix'i (ör. work/deps/zydis-install)")
+set(ZYCORE_HINT "" CACHE PATH "zycore kurulum prefix'i (boşsa ZYDIS_HINT kullanılır)")
+if(NOT ZYCORE_HINT)
+  set(ZYCORE_HINT ${ZYDIS_HINT})
+endif()
 find_path(ZYDIS_INC NAMES Zydis/Zydis.h HINTS ${ZYDIS_HINT}/include /usr/include)
 find_library(ZYDIS_LIB NAMES Zydis HINTS ${ZYDIS_HINT}/lib /usr/lib /usr/lib/x86_64-linux-gnu)
-find_library(ZYCORE_LIB NAMES Zycore HINTS ${ZYDIS_HINT}/lib /usr/lib /usr/lib/x86_64-linux-gnu)
-if(ZYDIS_INC AND ZYDIS_LIB AND ZYCORE_LIB)
-  message(STATUS "zydis bulundu: ${ZYDIS_LIB} (+ ${ZYCORE_LIB})")
+find_path(ZYCORE_INC NAMES Zycore/Defines.h HINTS ${ZYCORE_HINT}/include ${ZYDIS_HINT}/include /usr/include)
+find_library(ZYCORE_LIB NAMES Zycore HINTS ${ZYCORE_HINT}/lib ${ZYDIS_HINT}/lib /usr/lib /usr/lib/x86_64-linux-gnu)
+if(ZYDIS_INC AND ZYDIS_LIB AND ZYCORE_INC AND ZYCORE_LIB)
+  message(STATUS "zydis bulundu: ${ZYDIS_LIB} (+ ${ZYCORE_LIB}; zycore başlıkları ${ZYCORE_INC})")
   add_library(Zydis::Zydis UNKNOWN IMPORTED)
   set_target_properties(Zydis::Zydis PROPERTIES
     IMPORTED_LOCATION ${ZYDIS_LIB}
-    INTERFACE_INCLUDE_DIRECTORIES ${ZYDIS_INC})
+    INTERFACE_INCLUDE_DIRECTORIES "${ZYDIS_INC};${ZYCORE_INC}")
   add_library(Zycore::Zycore UNKNOWN IMPORTED)
   set_target_properties(Zycore::Zycore PROPERTIES
     IMPORTED_LOCATION ${ZYCORE_LIB})

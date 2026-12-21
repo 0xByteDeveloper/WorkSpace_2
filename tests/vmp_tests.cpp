@@ -2223,6 +2223,10 @@ int tier_s_kalan();
 void tier_sss_testleri();
 int tier_sss_gecen();
 int tier_sss_kalan();
+// P0 entegrasyon köprüsü (tests/integrasyon_p0_tests.cpp)
+void integrasyon_p0_testleri();
+int integrasyon_p0_gecen();
+int integrasyon_p0_kalan();
 
 int main(int argc, char** argv) {
     std::string kok = argc > 1 ? argv[1] : ".";
@@ -2280,6 +2284,11 @@ int main(int argc, char** argv) {
         tier_sss_testleri();
         gecen += tier_sss_gecen();
         kalan += tier_sss_kalan();
+        // P0 entegrasyon: CrcLayout/NativeCrc/image-CRC üretim hattında +
+        // "File corrupted" üç-durum (rakip-AI denetim kapanışı)
+        integrasyon_p0_testleri();
+        gecen += integrasyon_p0_gecen();
+        kalan += integrasyon_p0_kalan();
         entegrasyon(kok, kb);
     } catch (const KBHata& e) {
         KONTROL(false, e.what());

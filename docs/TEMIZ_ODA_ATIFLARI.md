@@ -37,3 +37,25 @@ kontrollü Unicorn emülasyon platformudur**:
   sentetik örneklerinde çalışır.
 - Analiz çıktıları kanıt zincirli dürüst etiketler taşır ("Static
   candidate", "MOCKED_EMULATION", ölçüm-vs-hipotez ayrımı).
+
+## P0/P1 Entegrasyon Oturumu — KozDbg Eklentisizleştirme (De-pluginization)
+
+Rakip-AI denetiminin kapatılması için KozDbg (x64dbg eklentisi) kaynak
+kodundaki **eklentiye bağlı olmayan algoritmik çekirdek** kütüphane
+biçimine taşındı. Eklentiye bağlı katmanlar (`_plugins.h`, BRIDGEBP,
+DbgFunctions, bpm/bph kanca kurma, VirtualQueryEx sayfa koruma dansı,
+WOW64 thread-context geri yükleme) KASITLI olarak taşınmadı — bunlar canlı
+süreç müdahalesi kategorisindedir ve WorkSpace_2'nin güvenlik sınırı
+dışındadır.
+
+| KozDbg kaynağı | Eklenti-bağımlılığı | WorkSpace_2 karşılığı | Not |
+|---|---|---|---|
+| `scan_chunks.h::kozScanChunks` | yok (saf algoritma) | `analiz_envanter.cpp` parçalı süpürme (256KB dilim + 64B örtüşme) | sabit bellek disiplini birebir korundu |
+| `direct_syscalls.inl::syscallNumber` | DbgMemRead (canlı ntdll) | `analiz_envanter.cpp` SSN komşuluk deseni: `mov eax,imm32` + `syscall` (≤6 talimat) + sınıf imm'i (`mov edx/ecx,imm`) | eklenti SSN'i CANLI ntdll'den çözer; statik analizde SSN değeri Windows-sürüm-bağımlı olduğundan yalnız komşuluk + sınıf kanıtı raporlanır (SSN tablosu taşınmadı) |
+| `direct_syscalls.inl::rangeDecoderPage` | DbgMemRead | `vmp_profiler.cpp` range-decoder sayfası (önceden portlu) | — |
+| `plugin.cpp::profiles` (3.3.1→3.10.1 motor matrisi) | yok | `vmp_profiler.cpp` sürüm profili (önceden portlu) | — |
+| `module_hardware.inl`, `debug_event_tail.inl`, `x86_gate_calls.inl` (kanca/DR/bağlam katmanı) | x64dbg + canlı süreç | **TAŞINMADI** (güvenlik sınırı: canlı debugger müdahalesi) | yalnız davranış modelleri bilgi olarak kullanıldı |
+
+Kozvmprot.zip içeriği (KozCRC/KozDbg/KozVM/VMProtect-Unpacker) ana projeye
+**eklenti olarak değil, yukarıdaki temiz-oda tablosuyla kütüphane
+modülleri olarak** entegre edilmiştir.

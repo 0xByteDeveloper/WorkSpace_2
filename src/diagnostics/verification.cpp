@@ -3,6 +3,7 @@
 
 #include <cstring>
 
+#include "vmp/analysis/butunluk.hpp"
 #include "vmp/emulator/livestep.hpp"
 #include "vmp/pe/startup_layout.hpp"
 
@@ -97,10 +98,17 @@ void yapisal_dogrula(const PE32& pe, YapisalDogrulama& y) {
 
 VerificationRapor verify_pe(const Bytes& dosya, uint32_t talimat_butcesi) {
     VerificationRapor r;
-    // ── 1) yapısal ─────────────────────────────────────────────────────────
+    // ── 1) yapısal ─────────────────────────────────────────────────────────────
     try {
         PE32 pe(dosya);
         yapisal_dogrula(pe, r.yapisal);
+        // ── P0-b: "File corrupted" üç-durum — statik + CRC bölümleri ──────
+        // (keşif: boş akış kümesiyle — verify çıktı PE'si paketli DEĞİLDIR;
+        // LZMA katmanı yoktur, disk tabloları doğrudan taranır)
+        {
+            ButunlukRapor bt = butunluk_envanteri(pe, {});
+            r.file_corrupted = file_corrupted_ucdurum(pe, bt);
+        }
         // ── 2) çalışma-zamanı (LiveStep) ──────────────────────────────────
         if (livestep_kullanilabilir()) {
             LivestepMotor motor;
@@ -109,6 +117,11 @@ VerificationRapor verify_pe(const Bytes& dosya, uint32_t talimat_butcesi) {
                 LivestepAyar ayar;
                 ayar.giris_rva = pe.ep_rva;
                 ayar.talimat_butcesi = talimat_butcesi;
+                // P0-b: verdict gözcüleri ARTIK otomatik kurulur — statik
+                // bulunan her "File corrupted" konumu gozlec_va'ya girer
+                // (önce: çağıran hiçbir yerde yapılandırmıyordu → gözcü
+                // hep boş kalıyordu — rakip-AI bulgusu).
+                ayar.gozlec_va = file_corrupted_gozlec_va(r.file_corrupted.statik);
                 LivestepSonuc s = motor.kos(ayar);
                 r.calisma.tamamlandi = s.tamamlandi;
                 r.calisma.talimat_sayisi = s.talimat_sayisi;
@@ -123,6 +136,14 @@ VerificationRapor verify_pe(const Bytes& dosya, uint32_t talimat_butcesi) {
                 r.calisma.notlar =
                     s.etiket + " · LiveStep koşusu (MOCK çalışma-zamanı — "
                     "gerçek Windows davranışının KANITI DEĞİL, ölçümüdür)";
+                // P0-b: emülasyon durumunu üç-durum raporuna birleştir
+                emulasyon_birlestir(
+                    r.file_corrupted, true, s.file_corrupted_erisimi,
+                    s.nt_raise_harderror,
+                    "gözcü " +
+                        std::to_string(r.file_corrupted.statik.va_konumlar.size()) +
+                        " VA (otomatik) · " +
+                        std::to_string(s.talimat_sayisi) + " talimat");
             } else {
                 r.calisma.notlar = "LiveStep görüntü kuramadı";
             }

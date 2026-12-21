@@ -399,7 +399,8 @@ bool crc_dongusu_kanitla_x86(const PE32& pe, size_t kod_bas, size_t kod_son,
 
 // ── tam keşif hattı ──────────────────────────────────────────────────────────
 
-NativeCrcRapor native_crc_kesfet(const PE32& pe, const Bytes& goruntu) {
+NativeCrcRapor native_crc_kesfet(const PE32& pe, const Bytes& goruntu,
+                                 size_t kod_tarama_siniri) {
     NativeCrcRapor rapor;
     if (!disasm::hazir()) {
         rapor.notlar.push_back("zydis yok — native CRC keşfi çalışmaz");
@@ -418,6 +419,15 @@ NativeCrcRapor native_crc_kesfet(const PE32& pe, const Bytes& goruntu) {
     if (kod_son <= kod_bas) {
         rapor.notlar.push_back("yürütülebilir kod aralığı bulunamadı");
         return rapor;
+    }
+    // üretim bütçesi: dev EP bölümlerinde (18MB+ VMP paketleri) bayt-başına
+    // tekil çözümleme maliyeti sınırlanır — dürüst not ile raporlanır
+    if (kod_tarama_siniri > 0 && kod_son - kod_bas > kod_tarama_siniri) {
+        rapor.notlar.push_back("kod taraması ilk " +
+                               std::to_string(kod_tarama_siniri) +
+                               " baytla sınırlandı (bölüm " +
+                               std::to_string(kod_son - kod_bas) + " bayt)");
+        kod_son = kod_bas + kod_tarama_siniri;
     }
     auto tablolar = maskeli_crc_tablolari(goruntu);
     rapor.notlar.push_back(std::to_string(tablolar.size()) +

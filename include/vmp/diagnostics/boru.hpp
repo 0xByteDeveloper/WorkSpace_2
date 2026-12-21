@@ -24,6 +24,8 @@ struct Asamalar {
     bool idata = true;
     bool strings = true;
     bool katman = true;   // Faz-4.5: LayerEngine iş kuyruğu (katman grafiği)
+    bool butunluk = true; // P0: CRC/bütünlük envanteri + File-corrupted üç-durum
+    bool iat = true;      // P1-c: referanssız .iat zinciri (find_xfers+StubEmu+OKV)
 
     static Asamalar hepsi() { return Asamalar{}; }
     static Asamalar yalniz(const std::string& ad);
@@ -53,6 +55,18 @@ struct BoruSonuc {
     bool fullunpack_v3_uretildi = false;
     long v2_text_fark_once = 0;
     long v2_text_fark_sonra = 0;
+    // P1-c: referanssız .iat üretim zinciri ölçümleri
+    bool fullunpack_v4_uretildi = false;
+    int iat_aktarim = 0;
+    int iat_siniflanan = 0;
+    int iat_isim_cozulen = 0;
+    int iat_yamalanan = 0;
+    // P0: bütünlük envanteri (CRC tabloları) + File-corrupted üç-durum
+    bool butunluk_calisti = false;
+    bool file_corrupted_statik = false;
+    bool file_corrupted_crc_uyusmazlik = false;
+    int crc_eslesen_kayit = 0;
+    int crc_uyusmayan_kayit = 0;
 };
 
 /// Ana boru hattı: dosya → teşhis → aç. Kanıt-izli, kum havuzlu.

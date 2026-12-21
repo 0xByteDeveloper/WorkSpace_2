@@ -2,6 +2,10 @@
 #include "vmp/core/hexutil.hpp"
 #include "vmp/diagnostics/boru.hpp"
 
+#include "vmp/analysis/butunluk.hpp"
+#include "vmp/analysis/string_evrensel.hpp"
+#include "vmp/unpack/pe_rebuilder.hpp"
+#include "vmp/vm/xfers.hpp"
 #include "vmp/analysis/layer_engine.hpp"
 
 #include <cstring>
@@ -23,8 +27,11 @@ namespace vmp {
 
 Asamalar Asamalar::yalniz(const std::string& ad) {
     Asamalar a;
+    // DÜZELTME (P1-b denetimi): katman/butunluk aşamaları yalniz() içinde
+    // sıfırlanmıyordu — '--stage strings' gizlice katman motorunu da
+    // çalıştırıyordu. TÜM aşamalar sıfırlanır, sonra istenen açılır.
     a.tespit = a.lzma = a.surum = a.bolum = a.import = a.oep = a.tohum =
-        a.okv = a.idata = a.strings = false;
+        a.okv = a.idata = a.strings = a.katman = a.butunluk = a.iat = false;
     if (ad == "tespit") a.tespit = true;
     else if (ad == "lzma") a.lzma = true;
     else if (ad == "surum") { a.surum = a.tespit = a.lzma = true; }
@@ -37,6 +44,10 @@ Asamalar Asamalar::yalniz(const std::string& ad) {
         a.idata = a.tespit = a.lzma = a.bolum = a.okv = true;
     }
     else if (ad == "strings") { a.strings = a.tespit = true; }
+    else if (ad == "butunluk") { a.butunluk = a.tespit = a.lzma = true; }
+    else if (ad == "iat") {
+        a.iat = a.tespit = a.lzma = a.bolum = a.okv = true;
+    }
     else a.tespit = true;
     return a;
 }
@@ -60,6 +71,8 @@ std::string Asamalar::etiketler() const {
     ekle("idata", idata);
     ekle("strings", strings);
     ekle("katman", katman);
+    ekle("butunluk", butunluk);
+    ekle("iat", iat);
     return s;
 }
 
@@ -342,7 +355,14 @@ BoruSonuc boru_hatti(const std::string& girdi_yolu, const Asamalar& asamalar,
                         "[İDATA] " + idt.durum +
                         (idt.durum == "tamam"
                              ? " · yuva " + std::to_string(idt.yuva_sayisi) +
-                                   " · isim " + idt.referanssiz_isim
+                                   " · isim " + idt.referanssiz_isim +
+                                   // pencere-düzeyi dürüst kırılım: yuva
+                                   // sayısı metin-taraması ÜST SINIRIDIR;
+                                   // çapraz-teyit = IAT-yürüyüşüyle
+                                   // doğrulananlar (186/164 kampanya farkının
+                                   // açıklaması: tarama penceresi daha geniş)
+                                   " · çapraz-teyit " + idt.capraz_teyit +
+                                   " (" + idt.kesif_modu + ")"
                              : (idt.neden.empty() ? "" : " · " + idt.neden)));
                     if (fu3) {
                         s.fullunpack_v3_uretildi = true;
@@ -350,6 +370,151 @@ BoruSonuc boru_hatti(const std::string& girdi_yolu, const Asamalar& asamalar,
                         s.ozet_satirlari.push_back(
                             "  FULLUNPACK_v3.exe üretildi · " + idt.dd_not);
                     }
+                }
+            }
+            // ── P1-c: referanssız .iat üretim zinciri (ÜRETİM çağrı yeri) ──
+            // find_xfers (CFG) → StubEmulator (sınıflandırma) → OKV isim
+            // çözümü (T=stub RVA → dll!api) → iat_insaa_ve_yama (.iat bölümü
+            // + FF15/FF25/8B yaması). Bu zincir önce YALNIZ testlerdeydi
+            // (rakip-AI bulgusu) — artık unpack boru hattında. Dürüstlük:
+            // yalnız ÇÖZÜLEN koçanlar yamanır; sınıflanamayan/isimlenemeyen
+            // koçanlar oldugu gibi BIRAKILIR ve sayıları raporlanır.
+            if (asamalar.iat) {
+                // kaynak: İDATA çıktısı (v3) varsa o, yoksa FULLUNPACK (v1)
+                const Bytes* iat_kaynak = nullptr;
+                auto it3 = s.ciktilar.find("FULLUNPACK_v3.exe");
+                auto itf = s.ciktilar.find("FULLUNPACK.exe");
+                if (it3 != s.ciktilar.end())
+                    iat_kaynak = &it3->second;
+                else if (itf != s.ciktilar.end())
+                    iat_kaynak = &itf->second;
+                if (!iat_kaynak) {
+                    s.ozet_satirlari.push_back(
+                        "[İAT-ZİNCİRİ] FULLUNPACK çıktısı yok — zincir "
+                        "atlandı (OKV/bölüm aşamaları üretmedi)");
+                } else try {
+                    PE32 iat_pe(*iat_kaynak);
+                    std::vector<std::pair<uint32_t, uint32_t>> vm_araliklari;
+                    for (const auto& b : pak_pe->bolumler) {
+                        const bool vm_adayi =
+                            (b.rsz == 0 && b.vsz >= 0x100000) ||
+                            b.rsz >= 0x100000;
+                        if (vm_adayi)
+                            vm_araliklari.push_back(
+                                {b.va, b.va + std::max(b.vsz, b.rsz)});
+                    }
+                    const Bolum* mt2 = mat_pe->metin_bolumu();
+                    Bytes text;
+                    if (mt2) {
+                        text = mat_pe->bolum_icerigi(*mt2);
+                        if (text.empty()) {
+                            auto it = akislar.find(mt2->va);
+                            if (it != akislar.end()) text = it->second;
+                        }
+                    }
+                    if (!text.empty() && !vm_araliklari.empty()) {
+                        XfersRapor xr =
+                            find_xfers(*mat_pe, text, mt2->va, vm_araliklari);
+                        s.iat_aktarim = int(xr.aktarimlar.size());
+                        // bellek haritası: malzeme bölümleri + çözülen akışlar
+                        std::map<uint32_t, Bytes> harita;
+                        for (const auto& b : mat_pe->bolumler) {
+                            Bytes icerik = mat_pe->bolum_icerigi(b);
+                            if (!icerik.empty())
+                                harita[b.va] = std::move(icerik);
+                        }
+                        for (const auto& [dst, icerik] : akislar)
+                            if (harita.find(dst) == harita.end() &&
+                                !icerik.empty())
+                                harita[dst] = icerik;
+                        // StubEmulator bütçesi + ÖNCELİK: önce OKV isim
+                        // haritasında T'si çözülen stublar koşulur (zincir
+                        // amacı isim çözümü), sonra kalan aktarımlardan
+                        // ilk 16 (sınıflandırma istatistiği için). Sınırsız
+                        // koşu 18MB hedeflerde saatler sürer — dürüst not.
+                        constexpr size_t STUB_BUTCE = 48;
+                        std::vector<XferKaydi> sinirli;
+                        int t_eslesen = 0;
+                        for (const auto& x : xr.aktarimlar) {
+                            if (o.referanssiz_import.count(x.stub)) {
+                                sinirli.push_back(x);
+                                ++t_eslesen;
+                                if (sinirli.size() >= STUB_BUTCE) break;
+                            }
+                        }
+                        for (const auto& x : xr.aktarimlar) {
+                            if (sinirli.size() >= STUB_BUTCE) break;
+                            if (o.referanssiz_import.count(x.stub)) continue;
+                            sinirli.push_back(x);
+                        }
+                        s.ozet_satirlari.push_back(
+                            "  aktarımlardan " + std::to_string(t_eslesen) +
+                            " tanesi OKV T-haritasıyla eşleşti (isim "
+                            "çözümü önceliği)");
+                        StubEmulatorRapor sr = stublari_siniflandir(
+                            *mat_pe, harita, sinirli, pak_pe->x64);
+                        s.iat_siniflanan = sr.siniflandirilan;
+                        // OKV isim eşlemesi: T (stub RVA) → dll!api
+                        std::vector<CozulmusKocan> cozulen;
+                        for (const auto& st : sr.sonuclar) {
+                            if (st.sinif == StubSinif::Bilinmiyor) continue;
+                            auto it = o.referanssiz_import.find(st.stub_rva);
+                            if (it == o.referanssiz_import.end()) continue;
+                            auto unlu = it->second.find('!');
+                            if (unlu == std::string::npos) continue;
+                            CozulmusKocan kc;
+                            kc.xfer_rva = st.xfer_rva;
+                            kc.resume_rva = st.resume_rva;
+                            kc.jmp_mi = (st.sinif == StubSinif::KVmJmp);
+                            kc.mov_mu = (st.sinif == StubSinif::KVmMov);
+                            kc.dll = it->second.substr(0, unlu);
+                            kc.api = it->second.substr(unlu + 1);
+                            cozulen.push_back(std::move(kc));
+                        }
+                        s.iat_isim_cozulen = int(cozulen.size());
+                        s.ozet_satirlari.push_back(
+                            "[İAT-ZİNCİRİ] aktarım " +
+                            std::to_string(s.iat_aktarim) +
+                            " (ilk " + std::to_string(sinirli.size()) +
+                            " koşuldu) · sınıflanan " +
+                            std::to_string(s.iat_siniflanan) +
+                            " · isim çözülen " +
+                            std::to_string(s.iat_isim_cozulen));
+                        if (!cozulen.empty()) {
+                            IatInsaaSonuc ins =
+                                iat_insaa_ve_yama(iat_pe, cozulen);
+                            if (!ins.hata) {
+                                s.fullunpack_v4_uretildi = true;
+                                s.iat_yamalanan = ins.yamanan_kocan;
+                                s.ciktilar["FULLUNPACK_v4.exe"] = ins.cikti;
+                                s.ozet_satirlari.push_back(
+                                    "  FULLUNPACK_v4.exe üretildi · .iat @" +
+                                    hex0x(ins.iat_bolum_rva) + " · " +
+                                    std::to_string(ins.slot_sayisi) +
+                                    " yuva · " +
+                                    std::to_string(ins.yamanan_kocan) +
+                                    " koçan yamalandı");
+                            } else {
+                                s.ozet_satirlari.push_back(
+                                    "  .iat inşası başarısız: " +
+                                    ins.hata_mesaji);
+                            }
+                        } else {
+                            s.ozet_satirlari.push_back(
+                                "  isim çözülemeyen koçanlar BIRAKILDI "
+                                "(dürüst) — OKV isim haritası: " +
+                                std::to_string(o.referanssiz_import.size()) +
+                                " girdi");
+                        }
+                    } else {
+                        s.ozet_satirlari.push_back(
+                            "[İAT-ZİNCİRİ] .text ya da VM bölgesi yok — "
+                            "zincir atlandı (dürüst not)");
+                    }
+                } catch (const HataRaporu& e) {
+                    s.ozet_satirlari.push_back(
+                        std::string("[İAT-ZİNCİRİ] hata (") + e.asama +
+                        ": " + e.neden + ") — zincir durdu");
                 }
             }
         } else if (asamalar.strings) {
@@ -363,6 +528,116 @@ BoruSonuc boru_hatti(const std::string& girdi_yolu, const Asamalar& asamalar,
                 std::to_string(r.segment_sayisi) + " segment · bilinen %" +
                 std::to_string(int(r.bilinen_oran * 10) / 10.0) +
                 " (V488 modeli) · " + r.bolge_notu);
+            // P1-b: evrensel string motoru — V488'in yanı sıra otomatik
+            // CYCLE keşfi + STRING_DIRECTORY şeması (bu modüller önce
+            // yalnız testlerdeydi; artık üretim aşamasında)
+            int cycle_bulunan = 0, dizin_bulunan = 0, dizin_girdi = 0;
+            std::vector<std::string> evrensel_satirlar;
+            auto tara = [&](const Bytes& veri, uint32_t va,
+                            const std::string& etiket) {
+                constexpr size_t TARAMA_BUTCE = 1u << 20;
+                if (veri.empty()) return;
+                const Bytes* taranan = &veri;
+                Bytes kirpilmis;
+                if (veri.size() > TARAMA_BUTCE) {
+                    kirpilmis.assign(veri.begin(),
+                                     veri.begin() + TARAMA_BUTCE);
+                    taranan = &kirpilmis;
+                }
+                CycleKesif ck = cycle_kesfet(*taranan, va);
+                if (ck.bulundu) {
+                    ++cycle_bulunan;
+                    char g[8];
+                    snprintf(g, sizeof(g), "%.0f", ck.guven * 100);
+                    evrensel_satirlar.push_back(
+                        "  CYCLE " + etiket + ": P=" +
+                        std::to_string(ck.periyot) + " · " +
+                        std::to_string(ck.faz_kanit) + " null kanıtı · "
+                        "tutarlılık %" + g);
+                }
+                StringDizinSonuc dz = string_dizin_tara(*taranan, va);
+                if (dz.bulundu) {
+                    ++dizin_bulunan;
+                    dizin_girdi += dz.girdi_sayisi;
+                    auto icerikler = string_dizin_icerik(*taranan, dz);
+                    std::string ornek;
+                    int gosterilen = 0;
+                    for (const auto& [id, metin] : icerikler) {
+                        if (gosterilen >= 3) break;
+                        std::string temiz;
+                        for (char c : metin)
+                            if (c >= 32 && c < 127) temiz += c;
+                        if (temiz.empty()) continue;
+                        ornek += (ornek.empty() ? "" : " | ") + temiz.substr(
+                                     0, temiz.size() > 40 ? 40 : temiz.size());
+                        ++gosterilen;
+                    }
+                    evrensel_satirlar.push_back(
+                        "  STRING_DIRECTORY " + etiket + ": " +
+                        std::to_string(dz.girdi_sayisi) + " girdi · K=" +
+                        hex0x(dz.anahtar) +
+                        (ornek.empty() ? "" : " · örnek: " + ornek));
+                }
+            };
+            // veri bölgesi (V488 bölgesi) + çözülen akışlar
+            if (bolge.bulundu && bolge.boyut > 0 &&
+                size_t(bolge.ham) + bolge.boyut <= pe.veri.size())
+                tara(Bytes(pe.veri.begin() + bolge.ham,
+                           pe.veri.begin() + bolge.ham + bolge.boyut),
+                     bolge.va, "veri-bölgesi");
+            for (const auto& [dst, icerik] : akislar)
+                tara(icerik, dst, "akış@" + hex0x(dst));
+            s.ozet_satirlari.push_back(
+                "[STRINGS-EVRENSEL] CYCLE " + std::to_string(cycle_bulunan) +
+                " bölge · STRING_DIRECTORY " + std::to_string(dizin_bulunan) +
+                " bölge / " + std::to_string(dizin_girdi) + " girdi");
+            for (const auto& satir : evrensel_satirlar)
+                s.ozet_satirlari.push_back(satir);
+        }
+        // ── P0: bütünlük envanteri + File-corrupted üç-durum ────────────────
+        // CrcLayout/NativeCrc/integrity artık ÜRETİM hattında: her CRC
+        // kaydı bağımsız yeniden-hesaplama ile doğrulanır; uyuşmazlık
+        // dürüstçe raporlanır (asla gizlenmez).
+        if (asamalar.butunluk) {
+            ButunlukRapor bt = butunluk_envanteri(*pak_pe, akislar);
+            s.butunluk_calisti = true;
+            s.crc_eslesen_kayit = 0;
+            s.crc_uyusmayan_kayit = 0;
+            for (const auto& t : bt.tablolar) {
+                s.crc_eslesen_kayit += t.eslesen();
+                s.crc_uyusmayan_kayit += t.uyusmayan();
+            }
+            s.ozet_satirlari.push_back(
+                "[BÜTÜNLÜK] " +
+                (bt.tablo_bulundu
+                     ? std::to_string(bt.tablolar.size()) + " CRC tablosu · " +
+                           std::to_string(s.crc_eslesen_kayit) + " kayıt " +
+                           "eşleşti" +
+                           (s.crc_uyusmayan_kayit
+                                ? " · " +
+                                      std::to_string(s.crc_uyusmayan_kayit) +
+                                      " UYUŞMAZ (bozuk)"
+                                : "")
+                     : ("tablo bulunamadı — " + bt.kesif_hata)) +
+                " · native CRC " + std::to_string(bt.native_dongu_kanitli) +
+                " döngü-kanıtlı · image-CRC " +
+                std::to_string(bt.image_crc_buluntu) + " kayıt");
+            for (const auto& satir : bt.ozet_satirlari)
+                s.ozet_satirlari.push_back("  " + satir);
+            std::string bt_json = bt.json();
+            s.ciktilar["butunluk.json"] =
+                Bytes(bt_json.begin(), bt_json.end());
+            // File-corrupted üç-durum (statik + CRC; emülasyon --verify'de)
+            FileCorruptedUcDurum fc = file_corrupted_ucdurum(*pak_pe, bt);
+            s.file_corrupted_statik = fc.statik.bulundu;
+            s.file_corrupted_crc_uyusmazlik = fc.crc_kayit_uyusmazligi;
+            s.ozet_satirlari.push_back(
+                "[FILE CORRUPTED ÜÇ-DURUM]");
+            for (const auto& satir : fc.rapor_satirlari)
+                s.ozet_satirlari.push_back("  " + satir);
+            std::string fc_json = fc.json();
+            s.ciktilar["file_corrupted.json"] =
+                Bytes(fc_json.begin(), fc_json.end());
         }
         // ── Faz-4.5 (denetim B4): LayerEngine iş kuyruğu — katman grafiği ──
         if (asamalar.katman) {

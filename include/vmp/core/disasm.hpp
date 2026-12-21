@@ -28,6 +28,8 @@ struct Operand {
     uint64_t olcek = 1;         // indeks ölçeği (1/2/4/8)
     int64_t sapma = 0;          // yer değiştirme (disp) — RIP-göreli dahil
     bool rip_goreli = false;    // rip+disp32
+    bool segment_fs = false;     // kesim öneki fs: (PEB erişim taramaları)
+    bool segment_gs = false;     // kesim öneki gs: (x64 PEB erişimi)
     // anlık değer (imm)
     bool imm_isaretli = false;  // işaret-uzatmalı imm
     uint64_t imm = 0;           // imm değeri (işaretsiz gösterim)

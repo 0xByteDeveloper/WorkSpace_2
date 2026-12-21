@@ -74,6 +74,9 @@ struct LayerEngineRapor {
     int ic_lzma_cozulen = 0;    // iç içe (katman içinde) çözülen LZMA
     int ic_string_tablosu = 0;  // katman içinde bulunan string havuzu tablosu
     int ic_antianaliz_bulgu = 0;  // katmanlarda talimat-doğrulamalı bulgu
+    // P1-b: evrensel string motoru (katmanlarda otomatik keşif)
+    int ic_cycle_cozulen = 0;     // CYCLE anahtarı null-faz analiziyle çıkarıldı
+    int ic_string_dizin = 0;      // STRING_DIRECTORY şeması kanıtlandı
 
     std::map<std::string, int> tur_sayimlari;
     std::vector<std::string> ozet_satirlari;

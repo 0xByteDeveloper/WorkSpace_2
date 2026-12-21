@@ -60,6 +60,9 @@ bool crc_dongusu_kanitla_x86(const PE32& pe, size_t kod_bas, size_t kod_son,
                              size_t dongu_bas, NativeCrcAday& aday);
 
 /// Tüm keşif hattı: PE (file-mapped görüntü) üzerinde native CRC adayları.
-NativeCrcRapor native_crc_kesfet(const PE32& pe, const Bytes& goruntu);
+/// kod_tarama_siniri > 0 ise EP bölümü taraması ilk N baytla sınırlanır
+/// (üretim hattı bütçesi — 0 = sınırsız, test/sentetik kullanım).
+NativeCrcRapor native_crc_kesfet(const PE32& pe, const Bytes& goruntu,
+                                 size_t kod_tarama_siniri = 0);
 
 }  // namespace vmp

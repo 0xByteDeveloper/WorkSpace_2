@@ -11,6 +11,7 @@
 
 #include "vmp/analysis/anti_analiz.hpp"
 #include "vmp/analysis/function_analyzer.hpp"
+#include "vmp/analysis/string_evrensel.hpp"
 #include "vmp/core/kb.hpp"
 #include "vmp/unpack/lzma.hpp"
 #include "vmp/unpack/string_sifre.hpp"
@@ -375,6 +376,68 @@ LayerEngineRapor layer_engine_calistir(const PE32& pe, const KB& kb,
                             " tablo — " + o.etiket + " KATMANINDA bulundu");
                     }
                 }
+                // b2) P1-b: EVRENSEL STRING MOTORU — katmanda otomatik CYCLE
+                // keşfi (null-faz) + STRING_DIRECTORY şema kanıtı. Bu modüller
+                // önce YALNIZ testlerde çağrılıyordu (rakip-AI bulgusu) —
+                // artık üretim iş kuyruğunda. Bütçe: ilk 1MB/katman.
+                {
+                    constexpr size_t TARAMA_BUTCE = 1u << 20;
+                    const Bytes& taranan =
+                        o.icerik.size() > TARAMA_BUTCE
+                            ? Bytes(o.icerik.begin(),
+                                    o.icerik.begin() + TARAMA_BUTCE)
+                            : o.icerik;
+                    CycleKesif ck = cycle_kesfet(taranan, o.kaynak_rva);
+                    if (ck.bulundu) {
+                        ++r.ic_cycle_cozulen;
+                        char guven_s[8];
+                        snprintf(guven_s, sizeof(guven_s), "%.0f",
+                                 ck.guven * 100);
+                        d.hipotezler.push_back(
+                            {"string-cycle",
+                             "CYCLE P=" + std::to_string(ck.periyot) +
+                                 " otomatik keşfedildi · " +
+                                 std::to_string(ck.faz_kanit) +
+                                 " null kanıtı · tutarlılık %" + guven_s,
+                             0.85,
+                             "null-faz analizi (talimat değil — istatistiksel "
+                             "kanıt; anahtar çözülmüş dizgilerle "
+                             "doğrulanmalı)"});
+                        r.olaylar.push_back(
+                            "CYCLE keşfi: " + o.etiket + " P=" +
+                            std::to_string(ck.periyot) + " · " +
+                            std::to_string(ck.faz_kanit) + " kanıt");
+                    }
+                    StringDizinSonuc dz =
+                        string_dizin_tara(taranan, o.kaynak_rva);
+                    if (dz.bulundu) {
+                        ++r.ic_string_dizin;
+                        auto icerikler = string_dizin_icerik(taranan, dz);
+                        KatmanDugum sd;
+                        sd.id = sonraki_id++;
+                        sd.parent_id = d.id;
+                        sd.tur = KatmanTuru::STRING_POOL;
+                        sd.ad = "string-dizini@" + o.etiket;
+                        sd.rva = o.kaynak_rva + dz.bolge_ofset;
+                        sd.hipotezler.push_back(
+                            {"string-directory",
+                             std::to_string(dz.girdi_sayisi) +
+                                 " girdi · K=" + hex0x(dz.anahtar) +
+                                 " · kiremit kanıtı (bindirme-yasak)",
+                             0.9,
+                             "şema doğrulaması: Id sıralı + ofset/boyut bölge "
+                             "içi + bitişik veri (sahte XOR elendi)"});
+                        sd.notlar = "çözülen girdi: " +
+                                    std::to_string(icerikler.size());
+                        r.dugumler.push_back(std::move(sd));
+                        r.olaylar.push_back(
+                            "STRING_DIRECTORY: " + o.etiket + " @" +
+                            hex0x(dz.bolge_ofset) + " · " +
+                            std::to_string(dz.girdi_sayisi) + " girdi · K=" +
+                            hex0x(dz.anahtar) + " → " +
+                            std::to_string(icerikler.size()) + " dizgi");
+                    }
+                }
                 // c) iç içe LZMA (derinlik sınırlı): props deseni + decode
                 if (o.derinlik < maks_derinlik && o.icerik.size() >= 4096) {
                     int deneme = 0;
@@ -519,6 +582,10 @@ LayerEngineRapor layer_engine_calistir(const PE32& pe, const KB& kb,
         std::to_string(r.ic_lzma_cozulen) + " · iç-string-tablosu " +
         std::to_string(r.ic_string_tablosu) + " · katman anti-analiz bulgu " +
         std::to_string(r.ic_antianaliz_bulgu));
+    r.ozet_satirlari.push_back(
+        "evrensel string: CYCLE " + std::to_string(r.ic_cycle_cozulen) +
+        " katmanda keşfedildi · STRING_DIRECTORY " +
+        std::to_string(r.ic_string_dizin) + " katmanda kanıtlandı");
     for (const auto& [tur, adet] : r.tur_sayimlari)
         r.ozet_satirlari.push_back("  " + tur + ": " + std::to_string(adet));
     return r;

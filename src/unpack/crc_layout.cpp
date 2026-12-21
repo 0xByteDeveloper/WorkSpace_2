@@ -291,6 +291,20 @@ CrcYerlesim crc_yerlesimi_kesfet(const Bytes& ham,
         return sonuc;
     }
     if (disk_eslesme != 1 || sonuc.tablolar.size() != 3) {
+        // İzinli kipte (bütünlük envanteri: bozuk kayıt raporlama) kısmi
+        // keşif KABUL edilir: çapa-kanıtlı disk tablosu bulunduysa (≥1)
+        // tablolar tutulur — kayıtların eşleşme/uyuşmazlık durumu çağıran
+        // tarafından BAĞIMSIZ yeniden-hesaplama ile raporlanır. Sıkı kipte
+        // (izinli=false) tüm-ya-da-hiç denetimi aynen korunur.
+        if (izinli_disk_uyusmazlik && disk_eslesme >= 1 &&
+            !sonuc.tablolar.empty()) {
+            sonuc.hata = "kısmi keşif (izinli kip): " +
+                         std::to_string(sonuc.tablolar.size()) +
+                         " tablo · disk eşleşme " +
+                         std::to_string(disk_eslesme) +
+                         " — bozuk/eksik kayıtlar raporlanmak üzere tutuldu";
+            return sonuc;
+        }
         sonuc.hata = "aralık tablo kümesi eksik ya da belirsiz (disk eşleşme=" +
                      std::to_string(disk_eslesme) + ", adaylar=";
         for (const auto& t : sonuc.tablolar)

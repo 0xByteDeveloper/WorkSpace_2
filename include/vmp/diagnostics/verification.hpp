@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "vmp/analysis/butunluk.hpp"
 #include "vmp/core/types.hpp"
 #include "vmp/pe/pe32.hpp"
 
@@ -50,6 +51,9 @@ struct CalismaDogrulama {
 struct VerificationRapor {
     YapisalDogrulama yapisal;
     CalismaDogrulama calisma;
+    // P0-b: "File corrupted" üç-durum (statik + CRC + emülasyon gözcüsü —
+    // gözcü VA'ları artık otomatik yapılandırılır)
+    FileCorruptedUcDurum file_corrupted;
     bool basarili = false;            // yapısal + koşu ölçüm bileşimi
     std::string karar;                // insan-okur özet
     std::string etiket = "MOCKED_EMULATION";

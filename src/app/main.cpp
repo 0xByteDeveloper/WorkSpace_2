@@ -5,7 +5,9 @@
 #include <sys/stat.h>
 
 #include "vmp/analysis/surum.hpp"
+#include "vmp/analysis/analiz_envanter.hpp"
 #include "vmp/analysis/anti_analiz.hpp"
+#include "vmp/analysis/butunluk.hpp"
 #include "vmp/analysis/function_analyzer.hpp"
 #include "vmp/analysis/koruma.hpp"
 #include "vmp/analysis/layer_engine.hpp"
@@ -23,6 +25,7 @@
 #include "vmp/emulator/livestep.hpp"
 #include "vmp/unpack/integrity.hpp"
 #include "vmp/unpack/loader_meta.hpp"
+#include "vmp/unpack/pe_rebuilder.hpp"
 #include "vmp/vm/referanssiz.hpp"
 #include "vmp/vm/tohum.hpp"
 #include "vmp/vm/x86mini.hpp"
@@ -33,8 +36,8 @@ static void yardim() {
     printf("%s — VMProtect 3.5.1/3.9.4 aile çözümleme + unpack\n\n",
            SURUM);
     printf("kullanım:\n");
-    printf("  vmp_tool unpack <dosya> [--stage all|tespit|lzma|surum|bolum|import|oep|tohum|okv|idata|strings]\n");
-    printf("            [--oep-duzurt] [--referans orijinal] [--cikti-dizin out]\n");
+    printf("  vmp_tool unpack <dosya> [--stage all|tespit|lzma|surum|bolum|import|oep|tohum|okv|idata|strings|butunluk|iat]\n");
+    printf("            [--oep-duzurt] [--referans orijinal] [--strip-vmp] [--cikti-dizin out]\n");
     printf("  vmp_tool matris [--kok <repo-kökü>]     sürüm matrisi (V471, 5 örnek)\n");
     printf("  vmp_tool kozcrc <dosya> [--tablo <hex>] [--seed <hex>] [--duzelt <çıkış>]\n");
     printf("                                          disk-CRC doğrula/yeniden-kodla (V525)\n");
@@ -52,11 +55,13 @@ static void yardim() {
 static int komut_unpack(int argc, char** argv) {
     std::string dosya, stage = "all", cikti = "out", referans;
     bool oep_duzurt = false;
+    bool strip_vmp_istegi = false;  // P1-c: --strip-vmp (üretim çağrı yeri)
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--stage" && i + 1 < argc) stage = argv[++i];
         else if (a == "--cikti-dizin" && i + 1 < argc) cikti = argv[++i];
         else if (a == "--oep-duzurt") oep_duzurt = true;
+        else if (a == "--strip-vmp") strip_vmp_istegi = true;
         else if (a == "--referans" && i + 1 < argc) referans = argv[++i];
         else if (dosya.empty()) dosya = a;
     }
@@ -74,6 +79,80 @@ static int komut_unpack(int argc, char** argv) {
             vmp::boru_hatti(dosya, asamalar, kb, cikti, oep_duzurt, referans);
         printf("kum havuzu : %s/%s\n", cikti.c_str(), s.girdi_sha256.c_str());
         for (const auto& satir : s.ozet_satirlari) printf("  %s\n", satir.c_str());
+        // P1-c: --strip-vmp — en iyi FULLUNPACK çıktısından VM/paketçi
+        // bölümlerini at (strip_vmp üretim çağrı yeri; önce yalnız testlerdeydi)
+        if (strip_vmp_istegi) {
+            const char* adaylar[] = {"FULLUNPACK_v4.exe", "FULLUNPACK_v3.exe",
+                                     "FULLUNPACK_v2.exe", "FULLUNPACK.exe"};
+            const vmp::Bytes* kaynak = nullptr;
+            std::string kaynak_ad;
+            for (const char* ad : adaylar) {
+                auto it = s.ciktilar.find(ad);
+                if (it != s.ciktilar.end()) {
+                    kaynak = &it->second;
+                    kaynak_ad = ad;
+                    break;
+                }
+            }
+            if (!kaynak) {
+                printf("  [STRIP-VMP] FULLUNPACK çıktısı yok — bölme/OEP "
+                       "aşamaları üretemedi (paketlenmemiş girdi?)\n");
+            } else {
+                try {
+                    vmp::PE32 sp_pe(*kaynak);
+                    // atılacak bölüm adları: ÖZGÜN paketli dosyanın rsz=0
+                    // büyük bölümleri (malzemelenmiş kopyada rsz dolu olduğundan
+                    // sezgisel eşik yalnız başına yetmez) + VM aile adları
+                    std::vector<std::string> vm_adlari;
+                    {
+                        // ÖZGÜN .text/.data/.rsrc gibi STANDART bölümler
+                        // rsz=0 olsa bile atılmaz (VMP bunları çözüm-hedefi
+                        // yapar — malzemelenmiş içerik GERÇEK veridir).
+                        // Yalnız paketçi/VM aile bölümleri atılır.
+                        static const char* STANDART[] = {
+                            ".text", ".data", ".rdata", ".rsrc", ".reloc",
+                            ".idata", ".edata", ".tls", ".bss", ".CRT",
+                            ".didat", ".debug"};
+                        auto orj = vmp::dosya_oku(dosya);
+                        if (orj) {
+                            try {
+                                vmp::PE32 orj_pe(*orj);
+                                for (const auto& b : orj_pe.bolumler) {
+                                    if (b.rsz != 0 || b.vsz < 0x100000)
+                                        continue;
+                                    bool standart = false;
+                                    for (const char* st : STANDART)
+                                        if (b.ad == st) standart = true;
+                                    if (!standart) vm_adlari.push_back(b.ad);
+                                }
+                            } catch (const vmp::PEHata&) {
+                            }
+                        }
+                    }
+                    vmp::StripVmpSonuc sv =
+                        vmp::strip_vmp(sp_pe, sp_pe.ep_rva, vm_adlari);
+                    if (!sv.hata) {
+                        std::string yol = cikti + "/" + s.girdi_sha256 +
+                                          "/STRIPPED.exe";
+                        vmp::dosya_yaz(yol, sv.cikti);
+                        printf("  [STRIP-VMP] %s → STRIPPED.exe · atılan: ",
+                               kaynak_ad.c_str());
+                        for (size_t i = 0; i < sv.atilan_bolumler.size(); ++i)
+                            printf("%s%s",
+                                   sv.atilan_bolumler[i].c_str(),
+                                   i + 1 < sv.atilan_bolumler.size() ? "," : "");
+                        printf(" · OEP %s · %zu bayt\n",
+                               vmp::hex0x(sv.yeni_oep).c_str(),
+                               sv.cikti.size());
+                    } else {
+                        printf("  [STRIP-VMP] hata: %s\n",
+                               sv.hata_mesaji.c_str());
+                    }
+                } catch (const vmp::PEHata& e) {
+                    printf("  [STRIP-VMP] PE hatası: %s\n", e.what());
+                }
+            }
+        }
         return s.hata ? 1 : 0;
     } catch (const std::exception& e) {
         fprintf(stderr, "hata: %s\n", e.what());
@@ -444,6 +523,52 @@ static int komut_analyze(int argc, char** argv) {
         else
             printf("  durum: RED — %s\n", sy.hata.c_str());
 
+        // 3c) P0-a: bütünlük envanteri (CrcLayout + NativeCrc + image-CRC)
+        //     — modüller artık ÜRETİM analyze akışında
+        std::map<uint32_t, vmp::Bytes> akislar_anlz;
+        {
+            vmp::LzmaDetay detay_a;
+            try {
+                akislar_anlz = vmp::lzma_asamasi(pe, kb, detay_a);
+            } catch (const vmp::HataRaporu&) {
+                akislar_anlz.clear();  // paketlenmemiş profil — dürüst boş
+            }
+        }
+        vmp::ButunlukRapor bt = vmp::butunluk_envanteri(pe, akislar_anlz);
+        printf("\n[BÜTÜNLÜK/CRC ENVANTERİ — kanıt zincirli]\n");
+        for (const auto& satir : bt.ozet_satirlari)
+            printf("  %s\n", satir.c_str());
+        for (const auto& d : bt.native_detaylar)
+            printf("  native: %s\n", d.c_str());
+        for (const auto& d : bt.image_crc_detaylar)
+            printf("  image-CRC: %s\n", d.c_str());
+
+        // 3d) P0-b: "File corrupted" üç-durum (statik / CRC / emülasyon)
+        vmp::FileCorruptedUcDurum fc = vmp::file_corrupted_ucdurum(pe, bt);
+        printf("\n[FILE CORRUPTED ÜÇ-DURUM]\n");
+        for (const auto& satir : fc.rapor_satirlari)
+            printf("  %s\n", satir.c_str());
+
+
+        // 3e) P1-a: 13 anti-debug kontrolü + 5 anti-VM bacağı TAM
+        //     envanteri (her kontrol durum-etiketli)
+        vmp::AnalizEnvanter env_anv = vmp::analiz_envanteri_cikar(
+            pe, akislar_anlz, &aa, &vp, &bt);
+        printf("\n[ANTİ-ANALİZ ENVANTERİ — 13 kontrol + 5 bacak]\n");
+        for (const auto& k : env_anv.kontrol_13) {
+            printf("  [%-16s] %-52s adet=%d\n",
+                   vmp::env_durum_metni(k.durum), k.ad.c_str(), k.adet);
+            if (k.durum == vmp::EnvDurum::BULUNDU)
+                printf("      kanıt: %s\n", k.kanit.c_str());
+        }
+        for (const auto& b : env_anv.bacak_5) {
+            printf("  [%-16s] %-52s adet=%d\n",
+                   vmp::env_durum_metni(b.durum), b.ad.c_str(), b.adet);
+            if (b.durum == vmp::EnvDurum::BULUNDU)
+                printf("      kanıt: %s\n", b.kanit.c_str());
+        }
+        for (const auto& satir : env_anv.ozet_satirlari)
+            printf("  %s\n", satir.c_str());
         // 4) kum havuzuna yaz: katman_grafigi.json + analiz_raporu.txt
         {
             std::string kum = cikti + "/" + sha;
@@ -477,7 +602,25 @@ static int komut_analyze(int argc, char** argv) {
                          b.katman + " adet=" + std::to_string(b.adet) +
                          " güven=" + b.guven + "\n    not: " + b.notlar + "\n";
             for (const auto& s2 : aa.ozet_satirlari) rapor += s2 + "\n";
-            vmp::Bytes r2 = vmp::Bytes(rapor.begin(), rapor.end());
+            rapor += "\n== BÜTÜNLÜK/CRC ==\n";
+            for (const auto& s2 : bt.ozet_satirlari) rapor += s2 + "\n";
+            for (const auto& d : bt.native_detaylar)
+                rapor += "native: " + d + "\n";
+            for (const auto& d : bt.image_crc_detaylar)
+                rapor += "image-CRC: " + d + "\n";
+            rapor += "\n== FILE CORRUPTED ÜÇ-DURUM ==\n";
+            for (const auto& s2 : fc.rapor_satirlari) rapor += s2 + "\n";
+            rapor += "\n== ANTİ-ANALİZ ENVANTERİ (13+5) ==\n";
+            for (const auto& k : env_anv.kontrol_13)
+                rapor += "[" + std::string(vmp::env_durum_metni(k.durum)) +
+                         "] " + k.ad + " (adet " + std::to_string(k.adet) +
+                         ")" + (k.kanit.empty() ? "" : " · " + k.kanit) +
+                         "\n";
+            for (const auto& b : env_anv.bacak_5)
+                rapor += "[" + std::string(vmp::env_durum_metni(b.durum)) +
+                         "] " + b.ad + " (adet " + std::to_string(b.adet) +
+                         ")" + (b.kanit.empty() ? "" : " · " + b.kanit) +
+                         "\n";            vmp::Bytes r2 = vmp::Bytes(rapor.begin(), rapor.end());
             vmp::dosya_yaz(kum + "/analiz_raporu.txt", r2);
             printf("\nçıkış: %s/katman_grafigi.json + analiz_raporu.txt\n",
                    kum.c_str());
@@ -693,6 +836,10 @@ static int komut_verify(int argc, char** argv) {
     } else {
         printf("çalışma: %s\n", r.calisma.notlar.c_str());
     }
+    // P0-b: "File corrupted" üç-durum bölümü (statik/CRC/emülasyon ayrı)
+    printf("\n[FILE CORRUPTED ÜÇ-DURUM]\n");
+    for (const auto& satir : r.file_corrupted.rapor_satirlari)
+        printf("  %s\n", satir.c_str());
     printf("etiket: %s\n", r.etiket.c_str());
     return r.basarili ? 0 : 1;
 }

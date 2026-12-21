@@ -80,6 +80,16 @@ void talimat_siniflandir(ZydisDecoder& dec, const uint8_t* veri,
                 ops[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE)
                 out.int_numarasi = uint8_t(ops[0].imm.value.u);
             break;
+        // 0xCC/0xF1 tek-baytlık istisna talimatları 'int' mnemoniği DEĞİL —
+        // ayrı mnemoniktir; imm operandı yoktur. int_numarasi yine 3/1.
+        case ZYDIS_MNEMONIC_INT3:
+            out.int_mi = true;
+            out.int_numarasi = 3;
+            break;
+        case ZYDIS_MNEMONIC_INT1:
+            out.int_mi = true;
+            out.int_numarasi = 1;
+            break;
         case ZYDIS_MNEMONIC_RET:
         case ZYDIS_MNEMONIC_IRET:
         case ZYDIS_MNEMONIC_IRETD:
@@ -118,6 +128,11 @@ void talimat_siniflandir(ZydisDecoder& dec, const uint8_t* veri,
             }
             case ZYDIS_OPERAND_TYPE_MEMORY: {
                 d.tip = Operand::Tip::BELLEK;
+                // kesim öneki (fs/gs — PEB erişim taramaları için)
+                if (ins.attributes & ZYDIS_ATTRIB_HAS_SEGMENT_FS)
+                    d.segment_fs = true;
+                else if (ins.attributes & ZYDIS_ATTRIB_HAS_SEGMENT_GS)
+                    d.segment_gs = true;
                 if (o.mem.base != ZYDIS_REGISTER_NONE) {
                     const char* bn = ZydisRegisterGetString(o.mem.base);
                     if (bn) {

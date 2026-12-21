@@ -1,7 +1,35 @@
 # STATE — Kaldığın Yerden Eksiksiz Devam Noktası
 
-**Son güncelleme:** 20.12.2026 · GOD SSS-TIER oturumu (Tier-0 → A → S → SSS → GOD SSS TAMAM) · **Repo:** WorkSpace_2 (tek kanonik C++ ağacı)
-**Durum:** rakip-AI ULTIMATE ROADMAP'inin 5 kademesi de tamamlandı · **404/404 test** · vmp_tool: analyze/lift/verify/unpack/referanssiz-devirt/fonksiyon/matris/kozcrc/delta-k/loader-meta/info/livestep-durum/selftest
+**Son güncelleme:** 21.12.2026 · P0/P1 ENTEGRASYON oturumu (rakip-AI "güçlü parçalar var, eksik olan tek uçtan uca ürün" bulgusunun kapanışı) · **Repo:** WorkSpace_2 (tek kanonik C++ ağacı)
+**Durum:** CrcLayout/NativeCrc/integrity + string_evrensel + pe_rebuilder ÜRETİM hattına bağlandı · "File corrupted" üç-durum · 13+5 anti-analiz envanteri · KozDbg eklentisizleştirme (SSN deseni) · **457/457 test**
+
+---
+
+## P0/P1 ENTEGRASYON OTURUMU (rakip-AI denetim kapanışı)
+
+Rakip-AI: "Yeni özellik eklemekten önce mevcut modüllerin birbirine bağlanmasını tamamlayalım." — kapatılan eksikler:
+
+| Öncelik | Kapatılan | Kanıt |
+|---|---|---|
+| **P0** | **CrcLayout/NativeCrc/image-CRC üretim hattına bağlandı** (`butunluk_envanteri`): analyze [BÜTÜNLÜK] bölümü + unpack [BÜTÜNLÜK] aşaması + butunluk.json artifact. IMGUIM canlı: **3 tablo · 315 kayıt · 315 eşleşti · seed 0x5bd6038** (bu tablolar dosyadaydı; modüller test-düzeyinde kalmıştı) | integrasyon_p0_tests 9 test + canlı ölçüm |
+| **P0** | **"File corrupted" ÜÇ-DURUM raporu**: 1) statik tarama (UTF-16LE+ANSI, ham→RVA→VA eşlemesi) 2) CRC kapısı (eşleşme/uyuşmazlık dürüst — izinli kipte kısmi keşif tutulur, bozuk kayıt ASLA gizlenmez) 3) emülasyon gözcüsü (verify artık gozlec_va'yi OTOMATİK kurar — önce hiçbir çağıran kurmuyordu) + 'garanti edilmez' dürüstlük çerçevesi | 12 test + verify üç-durum bölümü |
+| **P1** | **13 anti-debug kontrolü + 5 anti-VM bacağı TAM envanteri** (`analiz_envanteri_cikar`): her kontrol BULUNDU/BULUNAMADI/ALGILAMA-SINIRLI/UYGULAMA-DIŞI etiketli; YENİ statik desenler: PEB fs:[0x30]/gs:[0x60]+[reg+2]/[reg+0x68] 2-adım, NtGlobalFlag, 0xC0000353, RSMB sabiti, RegOpenKeyEx/vmci/vmtools, INT3, OutputDebugString, CloseHandle(sinirli) | 15 test; IMGUIM canlı: DR 34 · INT2D 13 · RDTSC 187 · CPUID 164 · CRC 315 |
+| **P1** | **string_evrensel (CYCLE + STRING_DIRECTORY) LayerEngine + boru'ya bağlandı** (önce YALNIZ testlerde çağrılıyordu): katman kuyruğunda 1MB/katman bütçeli tarama. IMGUIM canlı: **CYCLE P=32 · 1352 null kanıtı** otomatik keşfedildi (lzma-akis#2) | katman olay günlüğü + [STRINGS-EVRENSEL] aşaması |
+| **P1** | **pe_rebuilder .iat zinciri ÜRETİM çağrı yeri** (önce yalnız testlerde): unpack [İAT-ZİNCİRİ] aşaması = find_xfers → StubEmulator (T-öncelikli örnekleme, 48 bütçe) → OKV isim → iat_insaa_ve_yama → FULLUNPACK_v4 + `--strip-vmp` CLI (VM-aile bölümleri atılır, standart bölümler KORUNUR). SING canlı: aktarım 1218 · sınıflanan 48/48 · strip .fyb0 → 17.4MB | İAT-ZİNCİRİ satırları + STRIPPED.exe |
+| **P1** | **KozDbg eklentisizleştirme (kozVmprot.zip)**: x64dbg eklenti çekirdeğinin eklenti-bağımsız algoritmaları kütüphaneye alındı — kozScanChunks parçalı süpürme (256KB+64B) + SSN komşuluk deseni (mov eax,SSN + syscall + sınıf imm'i mov edx/ecx) 5 NT-API kontrolüne kanıt sağlar; eklenti katmanları (bpm/bph/DR/kanca) KASITLI taşınmadı (güvenlik sınırı) — bkz. docs/TEMIZ_ODA_ATIFLARI.md | 2 test + belge tablosu |
+
+**Bilinen açık (dürüst):** İAT-ZİNCİRİ isim köprüsü — OKV T değerleri VM-içi per-import girişleridir (0x76xxxxx), e8 hedefleri ise 9 ortak dispatch girişidir (0x7a-0xaaxxxx); köprü VM yürütme semantiği (VIP izleme) gerektirir → gerçek örneklerde isim çözülen 0 (sınıflandırma 48/48 çalışır; zincir yapısal olarak hazır). IMGUIM 411 koçan hedefi bu köprüye bağlı. SING 657KB bloğu ENCRYPTED_DATA (unresolved) dürüst etiketiyle katman grafiğinde. İDATA 186/164 farkı artık çapraz-teyit kırılımıyla açıklanır (tarama penceresi üst sınır + IAT-yürüyüş teyidi ayrı raporlanır — kampanya ölçümü olmadan daraltma YAPILMAZ disiplini korunur).
+
+**Kritik dersler (bu oturum):**
+1. **Operand'a std::string segment alanı eklemek** Talimat başına +64B — 18MB akışta 1GB+ artış → 4GB kum havuzunda OOM. Segment önekleri bool (segment_fs/segment_gs) olarak taşınmalı.
+2. **image_crc_tara konum×boyut çarpımı** ham bölümlerde kontrolsüz büyür (18MB dosya → milyarlarca işlem): yalnız çözülen akışlar + akış başına 1MB + ≤2MB dosyalarda ham bölüm bütçesi şart.
+3. **native_crc_kesfet bayt-başına tekil-çözümlemesi** dev EP bölümlerinde (18MB) yavaş: kod_tarama_siniri parametresi (2MB) + dürüst sınır notu.
+4. **Asamalar::yalniz() yeni aşamaları sıfırlamıyordu** — katman/butunluk/iat bayrakları gizlice açık kalıyordu ('--stage strings' gizlice katlan motoru çalıştırıyordu). TÜM aşamalar sıfırlanıp istenen açılır.
+5. **Zydis INT3 ayrı mnemoniktir** (int imm DEĞİL) — int_numarasi=3 el ile atanmalı.
+6. **fixture PE başlık ofsetleri**: opsiyonel başlık lfanew+24'te başlar; ImageBase opt+28, SectionAlignment opt+32, SizeOfImage opt+56 — el yapımı üreticide tek ofset hatası tüm zinciri sessizce bozar (veri bölümü eşlenmez → ham→RVA→VA zinciri çöker).
+7. **CRC keşfi izinli kipinde kısmi sonuç TUTULMALI**: tüm-ya-da-hiç denetimi bozuk kayıtların dürüst raporlanmasını engelliyordu (izinli=true yalnız negatif-fixture içindi; artık bütünlük envanteri de kullanır).
+
+
 
 ---
 
@@ -37,7 +65,7 @@
 vmp_tool analyze <dosya> [--cikti-dizin out]   # katman + koruma + anti-analiz + SÜRÜM PROFİLİ + startup/TLS
 vmp_tool lift <dosya> [--max-ops N]            # vmenter keşfi + semantik IR + .vasm/_native.c/_vip_trace/_cfg.json
 vmp_tool verify <dosya> [--butce N]            # kapalı döngü: yapısal + LiveStep OEP koşusu (dürüst karar)
-vmp_tool unpack <dosya> [--stage ...] [--referans ...] [--oep-duzurt]
+vmp_tool unpack <dosya> [--stage all|...|butunluk|iat] [--referans ...] [--oep-duzurt] [--strip-vmp]
 vmp_tool referanssiz-devirt | fonksiyon | matris | kozcrc | delta-k | loader-meta | koruma | anti-analiz | info | livestep-durum | selftest
 ```
 
@@ -136,7 +164,7 @@ Her mantıklı adım sonrası commit + push (bu oturum: e1f6ed5 → 3d8b185 → 
 ## 6. CLI yüzeyi (güncel)
 
 ```
-vmp_tool unpack <dosya> [--stage ...] [--referans ...] [--oep-duzurt]
+vmp_tool unpack <dosya> [--stage all|...|butunluk|iat] [--referans ...] [--oep-duzurt] [--strip-vmp]
 vmp_tool analyze <dosya> [--cikti-dizin out]     # Faz-1: katman grafiği + koruma + anti-analiz (JSON)
 vmp_tool referanssiz-devirt <dosya> [--ornek 40] # Faz-2: envanter+anatomi+isim+emülatör
 vmp_tool fonksiyon <dosya>                       # Faz-3: fonksiyon envanteri + CFG + sınıflandırma

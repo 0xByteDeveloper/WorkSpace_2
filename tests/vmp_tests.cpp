@@ -36,15 +36,18 @@
 static int gecen = 0, kalan = 0;
 static bool bayrak = true;
 
-#define KONTROL(kosul, mesaj)                                     \
-    do {                                                           \
-        if (kosul) {                                               \
-            ++gecen;                                               \
-        } else {                                                   \
-            ++kalan;                                               \
-            bayrak = false;                                        \
-            printf("  KALDI: %s (satır %d)\n", mesaj, __LINE__);   \
-        }                                                          \
+#define KONTROL(kosul, mesaj)                                        \
+    do {                                                            \
+        if (kosul) {                                                \
+            ++gecen;                                                \
+        } else {                                                    \
+            ++kalan;                                                \
+            bayrak = false;                                         \
+            /* Rakip-AI denetimi (P1): std::string doğrudan %s ile */ \
+            /* printf'e verilince UB — c_str() ile düzeltildi. */     \
+            printf("  KALDI: %s (satır %d)\n",                      \
+                   std::string(mesaj).c_str(), __LINE__);           \
+        }                                                           \
     } while (0)
 
 using namespace vmp;
@@ -1729,6 +1732,14 @@ static void test_faz4_livestep() {
 // ── 19) FAZ-4.5 — FunctionAnalyzer sınır/CFG doğruluğu + koruma 5-durum ────
 static void test_faz45_fonksiyon(const std::string& kok, const KB& kb) {
     printf("[faz45-fonksiyon]\n");
+    // Faz-A (rakip-AI denetimi — fallback güvenilirliği): fonksiyon
+    // analizi talimat-düzeyi çözümleme gerektirir; Zydis yoksa testler
+    // YANLIŞ başarısızlık üretmesin — dürüst SKIP.
+    if (!disasm::hazir()) {
+        printf("  SKIP: zydis derlemeye dahil değil — fonksiyon analizi "
+               "(faz45) testleri atlandı\n");
+        return;
+    }
     namespace fs = std::filesystem;
     // a) sentetik .text: sabit-dallanma adayı + iç çağrı + ret/dolgu sınırı
     {
@@ -2094,7 +2105,8 @@ static void test_faz45_livestep() {
         w32(opt + 36, 0x200);
         w32(opt + 56, 0x3000);
         w32(opt + 60, 0x400);
-        w32(opt + 92, 16);
+        // Rakip-AI denetimi: PE32+ NumberOfRvaAndSizes=opt+108 (92 değil)
+        w32(opt + 108, 16);
         const size_t sh = 0x58 + 0xF0;
         memcpy(f.data() + sh, ".text", 5);
         w32(sh + 8, text_rsz);
@@ -2228,6 +2240,14 @@ void integrasyon_p0_testleri();
 int integrasyon_p0_gecen();
 int integrasyon_p0_kalan();
 
+// Faz-A kırıcı regresyon köprüsü (tests/faz_a_tests.cpp) — rakip-AI
+// ortak denetimindeki düzeltmelerin her biri için kanıt testi
+namespace vmp_test {
+void faz_a_testleri(const std::string& kok, const KB& kb);
+int faz_a_gecen();
+int faz_a_kalan();
+}  // namespace vmp_test
+
 int main(int argc, char** argv) {
     std::string kok = argc > 1 ? argv[1] : ".";
     printf("vmp-suite test paketi (kök: %s)\n", kok.c_str());
@@ -2289,6 +2309,12 @@ int main(int argc, char** argv) {
         integrasyon_p0_testleri();
         gecen += integrasyon_p0_gecen();
         kalan += integrasyon_p0_kalan();
+        // Faz-A (ChatGPT+Gemini+Qwen ortak denetimi): PE32+ 108 ofseti,
+        // r8..r15 ASCII, .iat slot/boyut/sonlandırıcı, strip-VA, x64
+        // export/GetProcAddress, oep64 üretim bağlantısı, x64 dürüst ret
+        vmp_test::faz_a_testleri(kok, kb);
+        gecen += vmp_test::faz_a_gecen();
+        kalan += vmp_test::faz_a_kalan();
         entegrasyon(kok, kb);
     } catch (const KBHata& e) {
         KONTROL(false, e.what());

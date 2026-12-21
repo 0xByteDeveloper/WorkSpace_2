@@ -41,6 +41,9 @@ struct KocanOzet {
     int vm_yonlenen = 0;
     int e8_bulunamayan = 0;
     int benzersiz_vm_giris = 0;
+    // Mimari kapısı (rakip-AI denetimi): x64 girişte dürüst ret
+    bool desteklenmeyen_mimari = false;
+    std::string mimari_not;  // UNSUPPORTED_ARCHITECTURE açıklaması
 };
 
 /// Özgün PE'den {IAT-slot-RVA: 'dll!api'} — DataDirectory sıfırlı olsa bile
@@ -64,6 +67,9 @@ struct KocanGeriYazSonuc {
     std::vector<std::pair<uint32_t, uint32_t>> kalan_bolge_listesi;  // (rva, boyut)
     int vm_yonlenen = 0;
     int kapanan = 0;
+    // Mimari kapısı (rakip-AI denetimi): x64 girişte geri-yazım yapılmaz
+    bool desteklenmeyen_mimari = false;
+    std::string mimari_not;
 };
 KocanGeriYazSonuc kocan_geri_yaz(const Bytes& text_fu, const Bytes& text_o,
                                  const Bytes& text_p, const PE32& orj_pe,

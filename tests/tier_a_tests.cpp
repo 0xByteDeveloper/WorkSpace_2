@@ -26,7 +26,8 @@ int gecen = 0, kalan = 0;
             ++gecen;                                               \
         } else {                                                   \
             ++kalan;                                               \
-            printf("  KALDI: %s (satır %d)\n", mesaj, __LINE__);   \
+            printf("  KALDI: %s (satır %d)\n",                      \
+                   std::string(mesaj).c_str(), __LINE__);           \
         }                                                          \
     } while (0)
 
@@ -93,7 +94,9 @@ TierAPe tier_a_pe_uret(bool x64, const Bytes& text_icerik,
     w32(opt + 56, p.size_of_image);
     w32(opt + 60, 0x400);
     w32(opt + 68, 3);
-    w32(opt + 92, 16);
+    // Rakip-AI denetimi: NumberOfRvaAndSizes mimariye göre — x86: opt+92,
+    // PE32+: opt+108 (eskiden her iki mimaride de 92 yazılıyordu)
+    w32(opt + (x64 ? 108u : 92u), 16);
     const size_t dd = opt + (x64 ? 112u : 96u);
     p.checksum_ofset = opt + 64;
     if (tls_ekle) {
@@ -412,6 +415,14 @@ static void test_native_crc() {
 // ── VmpProfiler ──────────────────────────────────────────────────────────────
 static void test_vmp_profiler() {
     printf("[tier-a VmpProfiler]\n");
+    // Faz-A (rakip-AI denetimi — fallback güvenilirliği): CPUID-slice
+    // doğrulaması ve talimat kanıtları Zydis gerektirir; yoksa FAIL
+    // yerine dürüst SKIP.
+    if (!disasm::hazir()) {
+        printf("  SKIP: zydis derlemeye dahil değil — VmpProfiler "
+               "testleri atlandı\n");
+        return;
+    }
     // a) ClusteredSyscalls (3.6)
     {
         Bytes kod(0x800, 0x90);

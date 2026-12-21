@@ -9,31 +9,17 @@
 #include "vmp/core/hexutil.hpp"
 #include "vmp/core/kb.hpp"
 #include "vmp/pe/pe32.hpp"
+#include "vmp/unpack/integrity.hpp"  // gf2_rotl7_coz (kanonik)
 #include "vmp/unpack/loader_meta.hpp"
 #include "vmp/unpack/lzma.hpp"
 
 using namespace vmp;
 
-// M(x) = rotl(x,7) ^ x = b → x çözümü (kernel {0, 0xFFFFFFFF}).
-// 7 ile 32 aralarında asal → +7 döngüsü 32 adımda tüm bitleri dolaşır.
-static bool gf2_coz(uint32_t b, uint32_t cozum[2]) {
-    for (uint32_t baslangic = 0; baslangic <= 1; ++baslangic) {
-        uint32_t x = baslangic;  // bit0 = başlangıç varsayımı
-        int cur = 0;
-        for (int adim = 0; adim < 32; ++adim) {
-            int nxt = (cur + 7) % 32;
-            uint32_t xb = ((b >> cur) & 1u) ^ ((x >> cur) & 1u);
-            x = (x & ~(1u << nxt)) | (xb << nxt);
-            cur = nxt;
-        }
-        if ((rol32(x, 7) ^ x) == b) {
-            cozum[0] = x;
-            cozum[1] = x ^ 0xFFFFFFFFu;
-            return true;
-        }
-    }
-    return false;
-}
+// Rakip-AI denetimi (Gemini #7): buradaki eski YEREL gf2_coz kopyası
+// KIRIKTI (+7 yönünde yanlış endeksleme — integrity.cpp'in Faz-2 notunun
+// belgelediği 0/1000 rastgele vektör hatası). Bozuk kopya SİLİNDİ;
+// araç artık kanonik vmp::gf2_rotl7_coz (integrity.hpp) çağırır — repoda
+// ikinci bir (bozuk) GF(2) çözücü kalmadı.
 
 int main(int argc, char** argv) {
     if (argc < 4) {
@@ -151,7 +137,7 @@ int main(int argc, char** argv) {
                 {
                     uint32_t b_vec = (s1 ^ boy) ^ s0;
                     uint32_t cozum[2];
-                    if (!gf2_coz(b_vec, cozum)) continue;
+                    if (!gf2_rotl7_coz(b_vec, cozum)) continue;
                     for (int c = 0; c < 2; ++c) {
                         uint32_t seed = cozum[c];
                         uint32_t a0 = s0 ^ seed;

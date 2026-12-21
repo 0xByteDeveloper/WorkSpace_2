@@ -433,13 +433,17 @@ uint32_t Emulator::kaydir_(uint8_t op, uint32_t v, uint32_t sayi, int boy) {
             fl[CF] = int((sonuc >> (boy - 1)) & 1);
             fl[OF] = int(((sonuc >> (boy - 1)) ^ (sonuc >> (boy - 2))) & 1);
         } else {  // rcl/rcr
+            // Faz-A (UBSan bulgusu): `cf << 32` (boy=32) uint32'te UB idi —
+            // tum 64-bit taşınır; değerler birebir aynı, UB yok
             uint32_t cf = uint32_t(fl[CF]);
-            uint32_t tum = v | (cf << boy);  // boy+1 bit
+            uint64_t tum = uint64_t(v) | (uint64_t(cf) << boy);  // boy+1 bit
             if (op == 2) {
-                sonuc = ((tum << sayi) | (tum >> (genislik - sayi))) & maske;
+                sonuc = uint32_t((tum << sayi) | (tum >> (genislik - sayi))) &
+                        maske;
                 fl[CF] = int((tum >> (genislik - sayi)) & 1);
             } else {
-                sonuc = ((tum >> sayi) | (tum << (genislik - sayi))) & maske;
+                sonuc = uint32_t((tum >> sayi) | (tum << (genislik - sayi))) &
+                        maske;
                 fl[CF] = sayi ? int((tum >> (sayi - 1)) & 1) : int(cf);
             }
             fl[OF] = int((sonuc >> (boy - 1)) & 1) ^ fl[CF];
@@ -481,7 +485,12 @@ std::pair<size_t, uint32_t> Emulator::imm_(size_t i, int boy) {
 std::pair<size_t, int32_t> Emulator::imm_isaretli_(size_t i, int boy) {
     auto [i2, v] = imm_(i, boy);
     uint32_t yari = 1u << (boy - 1);
-    return {i2, v >= yari ? int32_t(v) - int32_t(1u << boy) : int32_t(v)};
+    // Faz-A (UBSan bulgusu): `1u << 32` UB idi ve x86 donanım maskelemesiyle
+    // 1 üretiyordu → v-1 (Python paritesindeki v-2^32 DEĞİL) — rel32 geriye
+    // sıçramalar 1 bayt kayıyordu. 64-bit aritmetikle Python-parite düzeltildi
+    return {i2, v >= yari
+                    ? int32_t(uint64_t(v) - (uint64_t(1) << boy))
+                    : int32_t(v)};
 }
 
 std::pair<size_t, uint32_t> Emulator::rel_(size_t i, int boy,

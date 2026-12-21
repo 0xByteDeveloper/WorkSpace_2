@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(vmp-suite VERSION 1.0.0 LANGUAGES C CXX)
+project(vmp-suite VERSION 1.1.0 LANGUAGES C CXX)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # vmp-suite — VMProtect 3.5.1/3.9.4 aile çözümleme + unpack araç zinciri

@@ -26,7 +26,8 @@ int gecen = 0, kalan = 0;
             ++gecen;                                               \
         } else {                                                   \
             ++kalan;                                               \
-            printf("  KALDI: %s (satır %d)\n", mesaj, __LINE__);   \
+            printf("  KALDI: %s (satır %d)\n",                      \
+                   std::string(mesaj).c_str(), __LINE__);           \
         }                                                          \
     } while (0)
 
@@ -399,7 +400,9 @@ X64Goruntu x64_goruntu_uret(const Bytes& text_icerik, uint32_t ep_uzunluk_ici,
     w32(opt + 36, 0x200);
     w32(opt + 56, 0x3000);
     w32(opt + 60, 0x400);
-    w32(opt + 92, 16);
+    // Rakip-AI denetimi: PE32+ NumberOfRvaAndSizes opt+108'dir (92 x86
+    // ofsetidir — PE32+ düzeninde yığın alanlarının ortasına düşer)
+    w32(opt + 108, 16);
     const size_t sh = 0x58 + 0xF0;
     auto bolum = [&](size_t i, const char* ad, uint32_t vsz, uint32_t va,
                      uint32_t rsz, uint32_t ham, uint32_t kr) {

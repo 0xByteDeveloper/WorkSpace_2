@@ -14,6 +14,10 @@ namespace vmp {
 
 std::map<uint32_t, std::string> iat_slot_tablosu(const PE32& orj_pe) {
     std::map<uint32_t, std::string> sonuc;
+    // Mimari kapısı (rakip-AI denetimi): thunk çözümleme 4 baytlıktır;
+    // x64'te IAT girdileri 8 bayt olduğundan sessiz yanlış tablo üretmek
+    // yerine boş döner (kocan_envanteri x64'ü zaten reddeder).
+    if (orj_pe.x64) return sonuc;
     const Bytes& d = orj_pe.veri;
     const Bolum* idat = nullptr;
     for (const auto& b : orj_pe.bolumler)
@@ -106,9 +110,24 @@ std::pair<std::vector<Kocan>, KocanOzet> kocan_envanteri(const Bytes& text_p,
                                                           const PE32& pak_pe) {
     std::vector<Kocan> kocanlar;
     KocanOzet ozet;
+    // Mimari kapısı (rakip-AI denetimi): koçan analizi x86 mutlak-VA
+    // FF15/FF25 modeline bağlıdır (IB uint32_t kesme + sabit .text=0x1000
+    // varsayımı x64'te yanlış sonuç üretirdi) — dürüst reddet.
+    if (orj_pe.x64 || pak_pe.x64) {
+        ozet.desteklenmeyen_mimari = true;
+        ozet.mimari_not =
+            "UNSUPPORTED_ARCHITECTURE — koçan envanteri x86 mutlak-VA "
+            "FF15/FF25 modeli gerektirir; x64 RIP-göreli analizi henüz "
+            "uygulanmadı";
+        return {std::move(kocanlar), ozet};
+    }
     // Tier-0: merkezi mimari-farkındalıklı ImageBase (x64: tam değer,
     // x86: opt+28) — elle opt+28 okuma PE32+'ta yanlış sonuç veriyordu.
     const uint32_t IB = uint32_t(orj_pe.goruntu_tabani64);
+    // Rakip-AI denetimi: sabit .text=0x1000 varsayımı yerine GERÇEK bölüm
+    // tabanından al (k.rva hesabı)
+    const Bolum* mt_orj = orj_pe.metin_bolumu();
+    const uint32_t text_va = mt_orj ? mt_orj->va : 0x1000;
     auto IAT = iat_slot_tablosu(orj_pe);
     // Python kocan_envanteri kuralı: İLK vsz>=0x100000 bölümü (bölüm-tablosu
     // sırası — IMGUIM'de .Okv, '.]9M'den önce gelir; max-VA yanlış seçerdi)
@@ -144,7 +163,7 @@ std::pair<std::vector<Kocan>, KocanOzet> kocan_envanteri(const Bytes& text_p,
         if (it == IAT.end()) continue;
         Kocan k;
         k.tip = tip;
-        k.rva = 0x1000 + uint32_t(ofset);
+        k.rva = text_va + uint32_t(ofset);  // gerçek .text tabanı (sabit 0x1000 değil)
         k.ofset = ofset;
         k.slot = slot;
         k.api = it->second;
@@ -195,6 +214,15 @@ KocanGeriYazSonuc kocan_geri_yaz(const Bytes& text_fu, const Bytes& text_o,
     KocanGeriYazSonuc s;
     auto [kocanlar, ozet] = kocan_envanteri(text_p, text_o, orj_pe, pak_pe);
     s.vm_yonlenen = ozet.vm_yonlenen;
+    s.desteklenmeyen_mimari = ozet.desteklenmeyen_mimari;
+    s.mimari_not = ozet.mimari_not;
+    // gerçek .text tabanı (sabit 0x1000 değil — rakip-AI denetimi)
+    const Bolum* mt_grw = orj_pe.metin_bolumu();
+    const uint32_t text_va = mt_grw ? mt_grw->va : 0x1000;
+    if (ozet.desteklenmeyen_mimari) {
+        // x64 girişte geri-yazım YAPILMAZ (yanlış koçan eşleşmesi riski);
+        // fark_once yine dürüstçe ölçülür ve not yukarı taşınır.
+    }
 
     // fark ÖNCE: restore uygulanmadan ölçülür (V476: önce 2284)
     size_t karsilastirma0 = std::min(text_o.size(), text_fu.size());
@@ -213,7 +241,7 @@ KocanGeriYazSonuc kocan_geri_yaz(const Bytes& text_fu, const Bytes& text_o,
         if (memcmp(restore.data() + o, text_o.data() + o, 6) == 0) ++kapanan;
         // e8 + önceki push 6 bayt (okv.kocan_geri_yaz V473-3 kuralı)
         for (const auto& v : k.vm_girisleri) {
-            int64_t e8_off = int64_t(v.e8_rva) - 0x1000;
+            int64_t e8_off = int64_t(v.e8_rva) - text_va;
             int64_t bas = std::max<int64_t>(0, e8_off - 1);
             if (size_t(bas) + 6 <= restore.size() &&
                 size_t(bas) + 6 <= text_o.size())

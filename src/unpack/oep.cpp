@@ -4,6 +4,12 @@
 
 #include <cstring>
 
+// Faz-A (rakip-AI denetimi): yetim kalan Tier-S motorları üretim hattına
+// bağlanır — oep64_bul (x64 skorlu OEP) ve oep32_stub_tara (x86 yedek aday
+// üreticisi) eskiden YALNIZ testlerden çağrılıyordu.
+#include "vmp/unpack/crc_layout.hpp"  // pe_goruntuye_esle
+#include "vmp/unpack/oep64.hpp"
+
 namespace vmp {
 
 static std::optional<std::string> profil_bul(const PE32& pe) {
@@ -18,12 +24,17 @@ OepRapor oep_asamasi(const PE32& pe, const std::map<uint32_t, Bytes>& akislar,
                      const KB& kb, const std::string& girdi_sha) {
     OepRapor rapor;
     const Bolum* metin = pe.metin_bolumu();
-    if (!metin || akislar.count(metin->va) == 0) {
-        rapor.durum = ".text akışı yok — OEP taraması atlandı";
+    if (!metin) {
+        rapor.durum = ".text bölümü yok — OEP taraması atlandı";
         rapor.kanit = "BL_04";
         return rapor;
     }
-    const Bytes& akis = akislar.at(metin->va);
+    // Faz-A (rakip-AI denetimi): .text'i LZMA akışı yerine HAM bölge taşıyan
+    // (paketlenmemiş / x64 test) görüntüler de taranır — akış yoksa imza
+    // taraması boş küme üzerinde çalışır, x64/ stub-zincir yolları yine koşar.
+    const bool akis_var = akislar.count(metin->va) != 0;
+    const Bytes bos_akis;
+    const Bytes& akis = akis_var ? akislar.at(metin->va) : bos_akis;
     bool exe_mi = !pe.dll;
 
     const Dugum* oep_kb = kb.dosya("oep");
@@ -40,6 +51,50 @@ OepRapor oep_asamasi(const PE32& pe, const std::map<uint32_t, Bytes>& akislar,
     }
     for (size_t k : kb.desen_ara(akis, desen))
         rapor.adaylar.push_back(metin->va + uint32_t(k));
+
+    // --- Faz-A (rakip-AI denetimi): yetim Tier-S motorlarının üretim
+    // bağlantısı — oep64_bul x64 girişte BİRİNCİL yol, oep32_stub_tara
+    // x86 imza taraması boş kaldığında YEDEK aday üreticisidir ----------
+    {
+        // RVA-adresli görüntü: ÖNCE ham bölümler, ÜSTÜNE çözülen akışlar
+        // (paketli .text akışta, VM kodu ham bölgede yaşar)
+        Bytes goruntu;
+        size_t checksum_ofset = 0;
+        const bool goruntu_ok =
+            pe_goruntuye_esle(pe.veri, goruntu, checksum_ofset);
+        if (goruntu_ok) {
+            for (const auto& [va, stream] : akislar) {
+                if (size_t(va) + stream.size() > goruntu.size())
+                    goruntu.resize(size_t(va) + stream.size(), 0);
+                if (size_t(va) < goruntu.size())
+                    memcpy(goruntu.data() + va, stream.data(),
+                           std::min(stream.size(), goruntu.size() - va));
+            }
+        }
+        if (pe.x64 && goruntu_ok) {
+            Oep64Sonuc o64 = oep64_bul(pe, goruntu, pe.dll);
+            if (o64.oep_rva && o64.skor > 0) {
+                bool zaten = false;
+                for (uint32_t a : rapor.adaylar)
+                    if (a == o64.oep_rva) zaten = true;
+                if (!zaten) rapor.adaylar.push_back(o64.oep_rva);
+                rapor.giris_turu += " + " + o64.giris_turu +
+                                    " (Tier-S skorlu x64 OEP · skor " +
+                                    std::to_string(o64.skor) + ")";
+                rapor.kanit += " + oep64_bul";
+            }
+        } else if (!pe.x64 && goruntu_ok && rapor.adaylar.empty()) {
+            // x86: imza-tabanlı tarama boş → CRT-stub zincir taraması
+            Oep64Sonuc o32 = oep32_stub_tara(pe, goruntu);
+            if (o32.oep_rva && o32.skor > 0) {
+                rapor.adaylar.push_back(o32.oep_rva);
+                rapor.giris_turu += " + " + o32.giris_turu +
+                                    " (Tier-S x86 stub-zincir yedeği · skor " +
+                                    std::to_string(o32.skor) + ")";
+                rapor.kanit += " + oep32_stub_tara";
+            }
+        }
+    }
 
     // --- yol 1: aile-bilinen değer ---------------------------------------
     auto profil = profil_bul(pe);

@@ -26,7 +26,8 @@ int gecen = 0, kalan = 0;
             ++gecen;                                               \
         } else {                                                   \
             ++kalan;                                               \
-            printf("  KALDI: %s (satır %d)\n", mesaj, __LINE__);   \
+            printf("  KALDI: %s (satır %d)\n",                      \
+                   std::string(mesaj).c_str(), __LINE__);           \
         }                                                          \
     } while (0)
 
@@ -202,7 +203,9 @@ static void test_string_evrensel() {
         Bytes bolge;
         uint32_t n = 6;
         uint32_t s_n = n ^ K;
-        uint8_t b4[4];
+        // Rakip-AI denetimi (P0): 4 baytlık diziye 12 bayt memcpy — stack
+        // buffer overflow (GCC -Warray-bounds). Doğru boyut: 12.
+        uint8_t b4[12];
         memcpy(b4, &s_n, 4);
         bolge.insert(bolge.end(), b4, b4 + 4);
         for (const auto& g : girdiler) {

@@ -29,7 +29,8 @@ int gecen = 0, kalan = 0;
             ++gecen;                                               \
         } else {                                                   \
             ++kalan;                                               \
-            printf("  KALDI: %s (satır %d)\n", mesaj, __LINE__);   \
+            printf("  KALDI: %s (satır %d)\n",                      \
+                   std::string(mesaj).c_str(), __LINE__);           \
         }                                                          \
     } while (0)
 
@@ -370,6 +371,14 @@ static void test_boru_asama_ve_verify() {
 
 static void test_analiz_envanteri() {
     printf("[P1-a analiz envanteri 13+5]\n");
+    // Faz-A (rakip-AI denetimi — fallback güvenilirliği): desen
+    // kanıtlaması Zydis talimat doğrulaması gerektirir; yoksa FAIL
+    // yerine dürüst SKIP (bağımlılık yokluğu ≠ algoritma hatası).
+    if (!disasm::hazir()) {
+        printf("  SKIP: zydis derlemeye dahil değil — analiz envanteri "
+               "(13+5) testleri atlandı\n");
+        return;
+    }
     // 1) PEB BeingDebugged + NtGlobalFlag desenleri (x86 .text, paketsiz)
     {
         // mov eax, fs:[0x30] ; movzx ecx, byte [eax+2] ; mov edx, [eax+0x68]

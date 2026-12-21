@@ -30,7 +30,7 @@
 #include "vmp/vm/tohum.hpp"
 #include "vmp/vm/x86mini.hpp"
 
-static const char* SURUM = "vmp-suite 1.0.0 (WorkSpace_2)";
+static const char* SURUM = "vmp-suite 1.1.0 (WorkSpace_2 — Faz-A denetim kapanışı)";
 
 static void yardim() {
     printf("%s — VMProtect 3.5.1/3.9.4 aile çözümleme + unpack\n\n",
@@ -636,6 +636,9 @@ static int komut_analyze(int argc, char** argv) {
 static int komut_referanssiz(int argc, char** argv) {
     std::string dosya;
     int ornek = 40;
+    // --ornek ayrıştırılır ama alt motor şu an sabit bütçe kullanıyor
+    // (ayrıştırma geriye dönük uyumluluk için korunur — dürüst not)
+    (void)ornek;
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--ornek" && i + 1 < argc) ornek = atoi(argv[++i]);
@@ -728,6 +731,9 @@ static int komut_referanssiz(int argc, char** argv) {
 static int komut_lift(int argc, char** argv) {
     std::string dosya;
     int maks_op = 256;
+    // --max-ops ayrıştırılır ama lifter şu an sabit bütçe kullanıyor
+    // (ayrıştırma geriye dönük uyumluluk için korunur — dürüst not)
+    (void)maks_op;
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--max-ops" && i + 1 < argc) maks_op = atoi(argv[++i]);

@@ -1,7 +1,46 @@
 # STATE — Kaldığın Yerden Eksiksiz Devam Noktası
 
-**Son güncelleme:** 21.12.2026 · P0/P1 ENTEGRASYON oturumu (rakip-AI "güçlü parçalar var, eksik olan tek uçtan uca ürün" bulgusunun kapanışı) · **Repo:** WorkSpace_2 (tek kanonik C++ ağacı)
-**Durum:** CrcLayout/NativeCrc/integrity + string_evrensel + pe_rebuilder ÜRETİM hattına bağlandı · "File corrupted" üç-durum · 13+5 anti-analiz envanteri · KozDbg eklentisizleştirme (SSN deseni) · **456/456 test**
+**Son güncelleme:** 21.12.2026 · **FAZ-A (üç-rakip-AI ortak denetimi: ChatGPT + Gemini + Qwen) bug-fix turu** · **Repo:** WorkSpace_2 (tek kanonik C++ ağacı) · **Sürüm:** vmp-suite 1.1.0
+**Durum:** 10 somut kod hatası kapatıldı (PE32+ 108 ofseti · r8..r15 ASCII · .iat slot/boyut/sonlandırıcı/RVA · strip-VA koruma · x64 export/GetProcAddress/LoadLibraryA/VirtualProtect · iat_bagla +2 · oep64 üretim bağlantısı · x64 dürüst UNSUPPORTED_ARCHITECTURE · b4 taşması · printf UB · text_p_ptr · bozuk GF(2) kopyası) · **her düzeltme için kırıcı regresyon testi (tests/faz_a_tests.cpp — 92 kontrol)** · fallback 354/354 · full (Zydis+Unicorn) 549/549 · 0 compiler warning
+
+---
+
+## FAZ-A OTURUMU (üç-rakip-AI ortak denetimi — "eski yamaları değil, x64 ve kalan sorunları kapat")
+
+Denetim konsensüsü: "Üç eski hata ana kodda düzeltilmiş — geri alma. Kalan somut sorunları kapat: modul_yaz64'te 92→108, idata/devirt x64 dürüstlüğü, Compilation Types regresyonu, test bellek güvenliği." Kapatılanlar:
+
+| # | Hata (kaynak satırı teyitli) | Düzeltme | Kırıcı test |
+|---|---|---|---|
+| 1 | **pe_rebuilder `sozluk[dll][api]=0`** — slot ofseti HİÇ yazılmıyordu → tüm FF15/FF25 yamaları .iat+0'a (descriptor başına) gidiyordu | `sozluk[d][api] = iat_imlec` yazım döngüsünde GERÇEK ofsetle | A2: 6 koçan 6 FARKLI slota + slot içeriği KENDİ API'sinin thunk'ı |
+| 1B | **boyut hesabı `apis.size()`** — API sayısını değil ad uzunluklarını toplamalıydı → 30+ API'li dosyada memcpy taşması | ad-uzunluğu toplamı + hizalama | A2: 6 adı 30+ karakterlik API bütünüyle okunur |
+| 1C | **tek ILT/IAT sonlandırıcı payı** — 2+ DLL'de diziler birbirini eziyordu | `(toplam_api + n_dll) * işaretçi` her iki diziye | A2: 2 DLL × 3 API, her DLL'in sonlandırıcısı yerinde |
+| 1D | **.iat descriptor/thunk değerleri bölüm-içi ofsetti** (tam RVA değil) → import-okuyucu tabloları BULAMAZDI (gevşek test geçiyordu — sıkı okuyucu yakaladı; denetimlerin adını bilemediği GİZLİ 4. bug) | tüm alanlar `va_yeni + ofset` TAM RVA | A2: sıkı import-okuyucu 2 descriptor + 6 isimli thunk çözer |
+| 1E | **strip_vmp RVA yeniden-hizalaması DD'leri güncellemiyordu** → tüm referanslar kopuyordu | GÜVENLİ KURAL: özgün bölüm VA'ları KORUNUR (ham düzen compaktlanır); atılan bölüme işaret eden DD girdileri dürüstçe sıfırlanır | A3: .text/.rsrc özgün RVA'da · DD[1]/DD[2] geçerli · DD[5] sıfırlandı |
+| 2 | **`kayit[1]>='8' && kayit[1]<='5'`** — ASCII'de ('8'=56>'5'=53) HER ZAMAN false; r8..r15 + r10d..r15b tanınmıyordu (constant_stack.cpp:30 · vmp_profiler.cpp taban_no/kaynak_no) | sayısal ayrıştırma (8..15 + d/w/b sonekleri) + cpuid store-slice REX.B (41 89 /r) formu kabulü | A1: 12 kayıt-ailesi kontrolü · A1b: r8-tabanlı CPUID handler slice-DOĞRULANIR (Zydis) |
+| 3 | **modul_yaz64 `w32(92,16)`** — PE32+ NumberOfRvaAndSizes opt+108'dir; 92 SizeOfHeapReserve bölgesini kirletiyor + NumberOfFunctions/Names=0 (boş export) | `PE32PLUS_OFSETLER{108,112}` merkezileştirme + GERÇEK Functions/Names/Ordinals dizileri (shim_adres_ad'den) | A4: opt+108=16 · DD[0]=0x2000 · opt+92 dokunulmaz · sıkı export okuyucu GetProcAddress/LoadLibraryA/LocalAlloc bulur |
+| 3B | **x64 shim'de GetProcAddress/LoadLibraryA/VirtualProtect YOKTU** | x86-parite: GPA(RDX isim→stub VA) · LoadLibrary*(Ldr64) · VirtualProtect(R9→eski koruma) · NtProtectVirtualMemory · IsDebuggerPresent · GetCurrentProcess · lstrlenA... | A5: 3 API çağrılır + döner değerler marker'larda doğru |
+| 3C | **iat_bagla `rva_ham(ad_rva + 2)`** — DLL adının ilk 2 karakteri kesiliyordu ("kernel32.dll"→"rnel32.dll") | `rva_ham(ad_rva)` | (iyileştirme — ApiSetMap çözümleme zinciri) |
+| 3D | **bellek_oku(uint32_t va)** — 4 GB üstü x64 görüntüleri OKUNAMIYORDU (sessiz kesme) | parametre uint64_t | A5 marker okumaları (0x1400010C0) |
+| 4 | **idata_asamasi/kocan_envanteri x64'te sessizce yanlış 32-bit sonuç** — uint32_t ImageBase kesmesi + mutlak-VA FF15/FF25 modeli + 4B IAT + sabit .text=0x1000 | AÇIK `UNSUPPORTED_ARCHITECTURE` retleri (IdataRapor.neden + KocanOzet.desteklenmeyen_mimari/mimari_not; boru [v2] satırına taşınır) + .text RVA gerçek bölüm tabanından | A7: x64'te hata+neden metni · x86 yolu değişmedi |
+| 5 | **oep64_bul/oep32_stub_tara YETİM** — üretimde hiç çağrılmıyordu | oep_asamasi: x64 → oep64_bul BİRİNCİL (ham-bölüm+akis-üstü-kaplama görüntü); x86 imza boş → oep32_stub_tara YEDEK; ".text akışı yok" erken dönüşü kalktı (ham .text de taranır) | A6: x64 scrt-seh64 gövdesi oep_asamasi'dan aday üretir |
+| 6 | **tests/tier_sss_tests.cpp b4[4]'e 12B memcpy** — stack overflow (GCC -Warray-bounds) | b4[12] | derleme uyarısı gitti |
+| 6B | **KONTROL printf("%s", std::string)** — UB (5 dosya) | `std::string(mesaj).c_str()` | derleme uyarısı gitti |
+| 6C | **x64 fixture'larda opt+92** — vmp_tests:2097 · tier_s_tests:402 · tier_a_tests:96 | 108 (mimariye göre) | fixture'lar PE32+ spesifikasyonuna uygun |
+| 6D | **Zydis yokken 14 test FAIL** — bağımlılık yokluğu ≠ algoritma hatası | 3 test fonksiyonuna `disasm::hazir()` SKIP guard'ı | fallback 354/354 (önce 313/14) |
+| 7 | **probe_crc_kesif bozuk GF(2) kopyası** — +7 yönü yanlış endeksleme (integrity.cpp Faz-2 notunun belgelediği 0/1000 hatası) | yerel kopya SİLİNDİ → kanonik `vmp::gf2_rotl7_coz` | repoda ikinci çözücü kalmadı |
+| 8 | **boru.cpp text_p_ptr uninitialized** (GCC -Wmaybe-uninitialized) — bazı akışlarda hiç atanmadan kocan_geri_yaz'a | nullptr başlangıç + dürüst atlama mesajı | derleme uyarısı gitti |
+| 9 | **2 unused-but-set warning (main.cpp)** | dürüst `(void)` + açıklama notu | 0 warning |
+
+**Build/test matrisi (bu oturum):** Release full (Zydis 4.0 + Unicorn 2.1): **549/549** · Release fallback (ZYDIS=0/UNICORN=0): **354/354** (14 gerçek-fail → 0; Zydis testleri dürüst SKIP) · **ASAN+UBSAN (fallback): 354/354 · 0 sanitizer hatası** (ilk koşuda yakalanan 4 UBSan shift hatası — emulatu.cpp `cf<<32` rcl/rcr + `1u<<32` rel32 işaret-uzatması — 64-bit aritmetikle kapatıldı; rel32 geriye sıçramalar Python-pariteye döndü) · compiler warning: **0** · sürüm 1.0.0→**1.1.0**
+
+**Test korpusundaki yer:** `tests/faz_a_tests.cpp` (yeni — A1/A1b/A2/A3/A4/A5/A6/A7) + mevcut 456 testin tümü yeşil. FAZ-A: full modda 92 kontrol, fallback'te 72 kontrol (Zydis/Unicorn-bağımlılar SKIP).
+
+**Kritik dersler (Faz-A):**
+1. **Gevşek test gerçek bug'ı gizler**: eski .iat testi "descriptor alanları dolu" diye geçiyordu — alanlar DOLU ama YANLIŞ (bölüm-içi ofset) idi. Sıkı okuyucu (değeri geri çözümle) yazmadan gizli bug görülmez.
+2. **Modrm kodlaması**: `41 89 45 0C` = `[r13+0xC]` değil `[r8+0xC]` — rm=000+REX.B gerekiyordu (modrm 0x40). Test fixture'ı yazan da yanılabilir; çözümleme dökümüyle doğrula.
+3. **uint32_t API parametreleri x64'te sessiz kesme üretir** — bellek_oku(va) 4GB üstünde çalışmaz; parametre tipi mimariyle birlikte genişletilmeli.
+4. **PE32+ opsiyonel başlık ofsetleri farklıdır** — 92 (x86 NumberOfRvaAndSizes) ≠ 108 (PE32+); merkezileştirilmiş sabit struct bu sınıf hatayı kökten engeller.
+5. **ASCII aralık karşılaştırmaları** `c>='8' && c<='5'` derleyici uyarısız geçebilir (mantık hatası) — karakter-sınıfı kontrollerinde sayısal ayrıştırma daha güvenli.
 
 ---
 
@@ -127,15 +166,17 @@ eşleme (veri uydurma) YASAK.
 
 **Kritik dersler (bu oturum):** (1) rakibin sayısal bulguları doğrulandı AMA testler eski bug'ları kalıcılaştırmıştı — MOB '2 DR' gerçekte 1 DR + 1 CRx'di, özgün .text'te DR hiç yoktu; (2) GF(2) çözücü hiç doğrulanmamıştı (G2 hep negatif) — sentetik pozitif test bug'ı yakaladı; (3) Unicorn GDTR → segment seçicileri açık kurulmalı.
 
-## 2. Sonraki oturumun İLK İŞLERİ (öncelik sırasıyla — Rapor 1 Faz 5 + Rapor 2)
+## 2. Sonraki oturumun İLK İŞLERİ (Gemini ULTIMATE GUIDE sırası — Faz B/C/D)
 
-1. **Rapor-2 §6.3 — OKV referanssız e8→IAT kapatma**: referanssız_devirt'in girisler + emulator VIP bulgularını (src/vm/referanssiz.cpp hazır) okv/idata zincirine bağla; `kocan_geri_yaz`'ın `--referans` zorunluluğunu kaldır (e8 site → çözülen API → .idata slotu → ff15/ff25 geri-yazımı). IMGUIM hedefi: 411 doğrulanmış giriş.
-2. **Rapor-2 §6.4 — string otomatik CYCLE/S-kutusu**: periyot P∈{4,8,16,32} null-faz optimizasyonu (v481_1_string_tam_cozum.py modeli), dinamik hasat (string çözücü rutini livestep'te koştur → S %100). CYCLE şu an hardcoded SING ölçümü.
-3. **Rapor-2 §6.1 — BijectiveChain** (ValueCryptor tersleyici: XOR/ADD/SUB/ROL/ROR/NOT/NEG/INC/DEC/BSWAP/IMUL_ODD modüler ters) + tools/probe_crc_kesif tam gücü (tablo-hash çapası).
-4. **Faz 5 — VM envanter/handler semantiği**: tohum siteleri (MOB 2970) + emulatu VIP izleri → handler blokları → VirtualIR sınıflandırma (V_PUSH/V_NAND/V_JMP...). Y73 referansı.
-5. **Rapor-2 §6.2 kademe-3 — Y17 2-dilim**: 16-bit aday + Win32/DirectX DLL-API sözlüğü (kısa DLL adları için).
-6. **Rapor-2 Faz 9 — PE rebuild + VerificationEngine**: FULLUNPACK yapısal doğrulama + Unicorn'a yükle + OEP koşusu (livestep shim hazır — kalan: PE-loader emülasyon bağlantısı).
-7. **Faz-4 devam**: MOB EP koşusu 101K'da 'doğal son' — V493 Δk REGPATCH (200M bütçe, EBX 0xf3faa6e0→0x79d9bb98, "File corrupted" HİÇ) hedefi için VM-section giriş noktası seçimi + uzun koşu.
+1. **FAZ B (Tier-S kapanışı) — T↔e8 VIP köprüsü**: StubEmulator VM-çıkışında duruyor; emulatu::coklu_yol_izle zaten stub'ı yürütebiliyor. Her XferKaydi için VM-içi EIP/VIP adaylarını (vip_iz_seti + vip_aday + sabit_tohumlari + ret_hedef) topla → OKV T anahtar kümesiyle (T ± decoy_kayma) eşleştiğinde stub→T→dll!api köprüsünü kur. IMGUIM 411 VM-yönelen koçanında köprüleme oranını ölç (hedef ≥%80; çözemeyenler dürüst sayıyla).
+2. **FAZ B — k_vm_mov sınıflaması + Y17 2-dilim**: StubEmulator'a k_vm_mov (IAT adresini yazmaca yükleyen VM-stub) + import.cpp Y17 Kademe-3 (2-dilim 16-bit + geniş Win32/DirectX sözlük + V334 zincir filtresi).
+3. **FAZ B — referanssız FULLUNPACK_v4 --verify**: iat_insaa_ve_yama çıktısındaki tüm yamalı slotların gerçek .iat yuvalarına işaret ettiği VerificationEngine ile doğrulanır (Faz-A'daki [1A]/[1D] düzeltmeleri bu kapıyı mümkün kıldı).
+4. **FAZ C (Tier-SSS) — MutationCleaner gerçek dönüşüm**: MBA/constant-folding YENİDEN YAZIMI (yalnız sayma değil) + dead-block pruning + FunctionAnalyzer mutation-aday fonksiyonlarında otomatik çalıştırma + sadeleşme oranı raporu.
+5. **FAZ C — BijectiveChain üretim bağlantısı**: handler içi xor/add/sub/rol/ror/not/neg/bswap/imul_odd dizilerinden otomatik zincir çıkar + f⁻¹ hesapla (rolling-key evrimi).
+6. **FAZ C — dinamik string hasadı**: CYCLE havuzuna xref veren çözücü alt-rutinleri bul → LiveStep'te çağır → plaintext hasat → S ters tablosunu genişlet (SING 9-harf kilidi).
+7. **FAZ C — SING 657KB KDF hattı**: ENCRYPTED_DATA düğümlerine kod xref'i ara; BijectiveChain/LiveStep yürüyüşüyle çözmeyi dene; entropi düşüşü olursa kuyruğa al (başarısızsa dürüst unresolved).
+8. **FAZ D (GOD-SSS) — gerçek Unicorn-izli VM Lifter**: vm_lifter'ın doğrusal E8 yürüyüşü yerine tohum+Unicorn trace (VIP/VSP/rolling-key keşfi + mutation_temizle + semantik V_* lifting + VirtualCFG + .vasm/_native.c + %100 çözülenlerde .devirt).
+9. **Sabit kalıntılar**: IMGUIM 411 hedef · OKV 262/266 · tohum 824/825 · İDATA 186/164 · SING 657KB — tümü dürüst tabloda.
 
 ## 3. Bilinen sapmalar (dürüst tablo — güncel)
 

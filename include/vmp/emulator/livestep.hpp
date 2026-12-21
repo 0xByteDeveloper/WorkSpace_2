@@ -126,7 +126,7 @@ public:
     /// Import dizini sıfırlanmış (VMP-strip) hedeflerde bağlanacak yuva yok.
     void iat_bagla(const PE32& pe);
     // ── Faz-4.5 tanılama API'leri (test + rapor için) ─────────────────────
-    bool bellek_oku(uint32_t va, void* cikti, size_t boyut) const;
+    bool bellek_oku(uint64_t va, void* cikti, size_t boyut) const;
     int iat_bagli_sayisi() const;
     bool shim_bolgesinde(uint32_t va) const;
     /// Ldr üçlü listesinde DLL adı ara → DllBase döner (x86 layout).

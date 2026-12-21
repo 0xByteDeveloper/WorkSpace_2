@@ -1,6 +1,20 @@
 // vmp/unpack/pe_rebuilder.cpp — Tier-S: referanssız .iat + strip-vmp.
 // Kaynak: VMProtect-Unpacker/module/iat.cxx (temiz-oda). Atıf:
 // docs/TEMIZ_ODA_ATIFLARI.md.
+//
+// Faz-A (rakip-AI denetimi) düzeltmeleri:
+//   [1A] sozluk[dll][api] içine GERÇEK IAT slot ofseti yazılır (eskiden hep
+//        0 kalıyordu → tüm FF15/FF25 yamaları .iat+0'a yani descriptor
+//        dizisinin başına gidiyordu — slot_va() daima va_yeni+0 döndürüyordu).
+//   [1B] Tampon boyut hesabı API SAYISINI değil API ADI UZUNLUKLARINI
+//        toplar (eskiden `apis.size()` map büyüklüğüydü → 30+ API'li
+//        gerçek dosyada iat_icerik memcpy taşması).
+//   [1C] Her DLL için KENDİ ILT/IAT sonlandırıcısına yer ayrılır (eskiden
+//        toplamda yalnız 1 sonlandırıcı payı vardı → 2+ DLL'de diziler
+//        birbirini eziyordu).
+//   [1D] strip_vmp: bölüm VA'ları KORUNUR (güvenli kural — DD/.reloc/TLS/
+//        .pdata/.rsrc-bölüm-içi RVA'lar geçerliliğini korur); atılan VM
+//        bölümlerine işaret eden DataDirectory girdileri dürüstçe sıfırlanır.
 #include "vmp/unpack/pe_rebuilder.hpp"
 
 #include <algorithm>
@@ -35,7 +49,7 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
     std::map<std::string, std::map<std::string, uint32_t>> sozluk;  // dll→api→slot
     for (const auto& k : kocanlar) {
         if (k.dll.empty() || k.api.empty()) continue;
-        sozluk[k.dll][k.api] = 0;  // slot atanacak
+        sozluk[k.dll][k.api] = 0;  // slot aşağıda GERÇEK ofsetle yazılır [1A]
     }
     if (sozluk.empty()) {
         sonuc.hata = true;
@@ -43,31 +57,37 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
         return sonuc;
     }
     // ── 1) yeni .iat bölümü içerik planı ──────────────────────────────────
-    // düzen: [Descriptors (n+1)*20] [ILT dizileri] [IAT dizileri]
-    //        [Hint/Name kayıtları] [DLL adları]
+    // düzen: [Descriptors (n+1)*20] [ILT dizisi (api+n_dll sonlandırıcı)]
+    //        [IAT dizisi (api+n_dll sonlandırıcı)] [DLL adları] [Hint/Name]
     const size_t n_dll = sozluk.size();
     size_t toplam_api = 0;
     for (const auto& [d, apis] : sozluk) toplam_api += apis.size();
     const size_t isaretci = pe.x64 ? 8 : 4;
     size_t boyut =
-        (n_dll + 1) * 20 +  // descriptor dizisi (+ sonlandırıcı)
-        toplam_api * isaretci +   // ILT
-        toplam_api * isaretci +   // IAT (FirstThunk)
-        8;                        // IAT sonlandırıcı (ILT sonlandırıcı dahil)
-    size_t ipucu_bas = boyut;
-    for (const auto& [d, apis] : sozluk) {
-        boyut += 2 + apis.size() + 1 + 1;  // Hint(2)+isim+NUL+hizalama
-        boyut += d.size() + 1 + 1;          // DLL adı + NUL + hizalama
+        (n_dll + 1) * 20 +                        // descriptor dizisi (+ sond.)
+        (toplam_api + n_dll) * isaretci +         // ILT  [1C] DLL başına sond.
+        (toplam_api + n_dll) * isaretci;          // IAT  [1C]
+    const size_t dll_adlari_bas = boyut;
+    for (const auto& [d, apis] : sozluk) {        // DLL adları
+        (void)apis;
+        boyut += d.size() + 1;
+        if (boyut & 1) ++boyut;
     }
+    const size_t ipucu_bas = boyut;
+    for (const auto& [d, apis] : sozluk)          // [1B] AD UZUNLUKLARI
+        for (const auto& [api, _] : apis) {
+            (void)d;
+            (void)_;
+            boyut += 2 + api.size() + 1;          // Hint(2)+isim+NUL
+            if (boyut & 1) ++boyut;               // 2'ye hizala
+        }
     boyut = (boyut + 0xFFF) & ~size_t(0xFFF);  // sayfa hizala
     // ── 2) yeni bölüm tablosu + içerik ────────────────────────────────────
     const uint32_t e = pe.e_lfanew;
     uint16_t n_bolum = 0;
     memcpy(&n_bolum, f.data() + e + 6, 2);
-    const uint16_t opt_boyut = rd32(f, e + 20) & 0xFFFF;  // (alt-16)
     uint16_t opt_boyut2 = 0;
     memcpy(&opt_boyut2, f.data() + e + 20, 2);
-    (void)opt_boyut;
     // son bölümün dosya sonu → yeni bölüm ham ofseti
     uint32_t son_ham = 0, son_va = 0;
     for (const auto& b : pe.bolumler) {
@@ -75,68 +95,62 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
         son_va = std::max(son_va, b.va + b.vsz);
     }
     const uint32_t dosya_hizalama = pe.dosya_hizalama;
-    const uint32_t ham_yeni = (son_ham + dosya_hizalama - 1) & ~(dosya_hizalama - 1);
+    uint32_t ham_yeni = (son_ham + dosya_hizalama - 1) & ~(dosya_hizalama - 1);
     const uint32_t va_yeni = (son_va + 0xFFF) & ~0xFFFu;
-    // bölüm tablosu genişletme: ham_yeni'ye tablo sığmalı
-    if (size_t(e) + 24 + size_t(opt_boyut2) + size_t(n_bolum) * 40 + 40 >
-        ham_yeni) {
-        // tablo yerleşimi sıkışık — ham_yeni'yi ileri taşı
-        const uint32_t gereken = uint32_t(e) + 24 + opt_boyut2 +
-                                 (n_bolum + 1) * 40 + dosya_hizalama;
-        if (gereken > ham_yeni) {
-            // dosyayı genişlet (bölüm içerikleri sabit — ham ofsetler korunur)
-        }
+    // bölüm tablosu genişletme: yeni başlık ham_yeni'DEN ÖNCE sığmalı —
+    // sığmıyorsa ham_yeni'yi ileri taşı (içerik yeni bölümde, çakışma yok)
+    {
+        const size_t yeni_sh_son =
+            size_t(e) + 24 + size_t(opt_boyut2) + size_t(n_bolum) * 40 + 40;
+        if (yeni_sh_son > ham_yeni)
+            ham_yeni = uint32_t((yeni_sh_son + dosya_hizalama - 1) &
+                                ~(dosya_hizalama - 1));
     }
     // içerik tamponu
     Bytes iat_icerik(boyut, 0);
-    size_t imlec = 0;
     // descriptor dizisi
-    const size_t descriptor_bas = imlec;
-    imlec += (n_dll + 1) * 20;
-    // ILT + IAT + Hint/Name
-    const size_t ilt_bas = imlec;
-    imlec += toplam_api * isaretci;  // ILT
-    const size_t iat_dizi_bas = imlec;
-    imlec += toplam_api * isaretci;  // IAT
-    // (IAT sonlandırıcı zaten 0)
-    imlec += isaretci;  // ILT sonlandırıcı payı (toplam_api+1 diziler)
-    size_t ipucu_imlec = ipucu_bas;
-    size_t dll_imlec = ipucu_bas;
-    // önce Hint/Name + DLL adı ofsetlerini hesapla
-    std::map<std::string, size_t> dll_ad_ofset;
+    const size_t descriptor_bas = 0;
+    // ILT + IAT dizileri
+    const size_t ilt_bas = (n_dll + 1) * 20;
+    const size_t iat_dizi_bas = ilt_bas + (toplam_api + n_dll) * isaretci;
+    // DLL adları + Hint/Name ofsetleri (plan düzeniyle birebir)
+    std::map<std::string, uint32_t> dll_ad_ofset;
     {
-        size_t p = ipucu_bas;
+        size_t p = dll_adlari_bas;
         for (const auto& [d, apis] : sozluk) {
-            dll_ad_ofset[d] = p;
+            (void)apis;
+            dll_ad_ofset[d] = uint32_t(p);
             p += d.size() + 1;
             if (p & 1) ++p;
-            (void)apis;
         }
-        dll_imlec = p;
     }
     std::map<std::string, uint32_t> api_hint_ofset;
     {
-        size_t p = dll_imlec;
+        size_t p = ipucu_bas;
         for (const auto& [d, apis] : sozluk) {
             (void)d;
             for (const auto& [api, _] : apis) {
+                (void)_;
                 api_hint_ofset[api] = uint32_t(p);
-                p += 2 + api.size() + 1;  // Hint + isim + NUL
+                p += 2 + api.size() + 1;
                 if (p & 1) ++p;
             }
         }
-        ipucu_imlec = p;
-        (void)ipucu_imlec;
     }
-    // dizileri yaz
+    // dizileri yaz — [1A] slot ofseti sozluk'a GERÇEK değerle yazılır
     size_t ilt_imlec = ilt_bas, iat_imlec = iat_dizi_bas;
     size_t di = 0;
     std::map<std::string, uint32_t> dll_iat_baslangic;
     for (const auto& [d, apis] : sozluk) {
         dll_iat_baslangic[d] = uint32_t(iat_imlec);
         for (const auto& [api, _] : apis) {
-            const uint32_t hint_rva = api_hint_ofset[api];
-            const uint64_t thunk = uint64_t(hint_rva);  // ordinal biti 0
+            (void)_;
+            sozluk[d][api] = uint32_t(iat_imlec);  // [1A] GERÇEK slot ofseti
+            const uint32_t hint_ofset = api_hint_ofset[api];  // bölüm-içi
+            // [Faz-A ek] thunk DEĞERİ tam RVA olmalı (va_yeni + ofset) —
+            // eskiden bölüm-içi göreli ofset yazılıyordu → import-okuyucu
+            // thunk'ı hiç çözemezdi (gevşek test bunu yakalamıyordu)
+            const uint64_t thunk = uint64_t(va_yeni) + hint_ofset;
             if (pe.x64) {
                 memcpy(iat_icerik.data() + ilt_imlec, &thunk, 8);
                 memcpy(iat_icerik.data() + iat_imlec, &thunk, 8);
@@ -151,11 +165,11 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
             }
             // Hint/Name kaydı
             uint16_t ipucu = 0;
-            memcpy(iat_icerik.data() + hint_rva, &ipucu, 2);
-            memcpy(iat_icerik.data() + hint_rva + 2, api.c_str(),
+            memcpy(iat_icerik.data() + hint_ofset, &ipucu, 2);
+            memcpy(iat_icerik.data() + hint_ofset + 2, api.c_str(),
                    api.size() + 1);
         }
-        // sonlandırıcı (ILT + IAT sonuna 0 — IAT'ye descriptor yazımında)
+        // [1C] bu DLL'in KENDİ sonlandırıcısı (ILT + IAT)
         if (pe.x64) {
             uint64_t sifir = 0;
             memcpy(iat_icerik.data() + ilt_imlec, &sifir, 8);
@@ -170,14 +184,19 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
             iat_imlec += 4;
         }
         // descriptor: OriginalFirstThunk · TimeDate · Forwarder · Name ·
-        // FirstThunk (RVA'lar .iat bölümü içinde)
+        // FirstThunk — [Faz-A ek] TÜM alanlar TAM RVA (va_yeni + bölüm-içi
+        // ofset); eskiden yalnız bölüm-içi ofset yazılıyordu → import
+        // çözümleyici (Windows loader dahil) tabloları BULAMAZDI
         const size_t d_ofset = descriptor_bas + di * 20;
         wr32(iat_icerik, d_ofset + 0,
-             uint32_t(ilt_bas + (dll_iat_baslangic[d] - iat_dizi_bas)));
+             uint32_t(va_yeni) + uint32_t(ilt_bas) +
+                 (dll_iat_baslangic[d] - uint32_t(iat_dizi_bas)));
         wr32(iat_icerik, d_ofset + 4, 0);
         wr32(iat_icerik, d_ofset + 8, 0);
-        wr32(iat_icerik, d_ofset + 12, uint32_t(dll_ad_ofset[d]));
-        wr32(iat_icerik, d_ofset + 16, dll_iat_baslangic[d]);
+        wr32(iat_icerik, d_ofset + 12,
+             uint32_t(va_yeni) + dll_ad_ofset[d]);
+        wr32(iat_icerik, d_ofset + 16,
+             uint32_t(va_yeni) + dll_iat_baslangic[d]);
         ++di;
     }
     // DLL adları
@@ -203,9 +222,10 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
         const size_t dd = size_t(pe.opt_ofset) + (pe.x64 ? 112u : 96u);
         wr32(f, dd + 1 * 8, va_yeni + uint32_t(descriptor_bas));
         wr32(f, dd + 1 * 8 + 4, uint32_t((n_dll + 1) * 20));
-        // DD[12] (IAT) → IAT dizisi
+        // DD[12] (IAT) → IAT dizisi ([1C] tüm sonlandırıcılar dahil)
         wr32(f, dd + 12 * 8, va_yeni + uint32_t(iat_dizi_bas));
-        wr32(f, dd + 12 * 8 + 4, uint32_t(toplam_api * isaretci + isaretci));
+        wr32(f, dd + 12 * 8 + 4,
+             uint32_t((toplam_api + n_dll) * isaretci));
     }
     sonuc.iat_bolum_rva = va_yeni;
     sonuc.slot_sayisi = int(toplam_api);
@@ -216,7 +236,7 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
         if (it == sozluk.end()) return 0;
         auto jt = it->second.find(api);
         if (jt == it->second.end()) return 0;
-        return taban + va_yeni + jt->second;
+        return taban + va_yeni + jt->second;  // [1A] artık GERÇEK slot ofseti
     };
     for (const auto& k : kocanlar) {
         const uint64_t slot = slot_va(k.dll, k.api);
@@ -258,9 +278,6 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
                 memcpy(f.data() + o + 2, &slot32, 4);
             }
             for (uint32_t q = 6; q < yama_uzunluk; ++q) f[o + q] = 0x90;
-            // jmp-mi değilse ve resume doluysa: kalan bölge jmp resume + nop
-            // (yukarıda 90 dolgusu — resume talimatı koçanın KENDİSİNDE
-            //  biter; referansla aynı: kalan baytlar nop)
         }
         ++sonuc.yamanan_kocan;
     }
@@ -286,34 +303,36 @@ StripVmpSonuc strip_vmp(const PE32& pe, uint32_t yeni_oep,
             return b.vsz >= 0x100000 && b.rsz == 0;  // dürüst sezgi
         return false;
     };
-    // kalan bölümler + yeniden hizalama
     Bytes f = pe.veri;
     const uint32_t e = pe.e_lfanew;
     uint16_t n_bolum = 0;
     memcpy(&n_bolum, f.data() + e + 6, 2);
     uint16_t opt_boyut = 0;
     memcpy(&opt_boyut, f.data() + e + 20, 2);
-    // yeni içerik: başlıklar (e+24+opt_boyut + kalan*40) + kalan bölümler
+    // kalan bölümler
     std::vector<const Bolum*> kalan;
     for (const auto& b : pe.bolumler)
         if (!atilacak(b)) kalan.push_back(&b);
-    if (kalan.size() == pe.bolumler.size()) {
+    if (kalan.size() == pe.bolumler.size())
         sonuc.notlar = "atılacak VM bölümü bulunamadı (ad listesi boş ve "
                        "vsz>=1MB rsz=0 bölüm yok) — çıktı girdiyle aynı";
-    }
     const uint32_t dosya_hizalama = pe.dosya_hizalama;
     const size_t tablo_son = size_t(e) + 24 + opt_boyut + kalan.size() * 40;
     uint32_t ham_imlec = uint32_t((tablo_son + dosya_hizalama - 1) &
                                   ~(dosya_hizalama - 1));
-    uint32_t va_imlec = 0x1000;
     Bytes cikti(ham_imlec, 0);
-    // başlıkları kopyala (bölüm tablosu hariç)
+    // başlıkları kopyala (bölüm tablosu dahil ilk bölüme kadar)
     memcpy(cikti.data(), f.data(), std::min<size_t>(tablo_son, cikti.size()));
-    // bölümleri yeniden yerleştir
+    // bölümleri yerleştir — [1D] ÖZGÜN VA'LAR KORUNUR:
+    // yeniden hizalama yalnız HAM düzende yapılır; VA'lar sabit kalınca
+    // DD girdileri, .reloc, TLS ve .pdata/.rsrc bölüm-içi RVA'ları
+    // geçerliliğini korur (eski kod 0x1000'den yeniden RSA hizalıyordu ve
+    // hiçbir DD'yi güncellemiyordu → tüm referanslar kopuyordu).
+    uint32_t va_son = 0x1000;
     for (size_t i = 0; i < kalan.size(); ++i) {
         const Bolum& b = *kalan[i];
         const uint32_t vsz_yeni = b.vsz;
-        const uint32_t rva_yeni = va_imlec;
+        const uint32_t rva_yeni = b.va;  // [1D] özgün VA korunur
         uint32_t rsz_yeni = 0, ham_yeni = 0;
         if (b.rsz && size_t(b.ham) + b.rsz <= f.size()) {
             rsz_yeni = b.rsz;
@@ -333,32 +352,50 @@ StripVmpSonuc strip_vmp(const PE32& pe, uint32_t yeni_oep,
         wr32(cikti, sh + 16, rsz_yeni);
         wr32(cikti, sh + 20, ham_yeni);
         wr32(cikti, sh + 36, b.karakteristik);
-        va_imlec = (rva_yeni + vsz_yeni + 0xFFF) & ~0xFFFu;
+        va_son = std::max(va_son, (rva_yeni + vsz_yeni + 0xFFF) & ~0xFFFu);
     }
     wr16(cikti, e + 6, uint16_t(kalan.size()));
-    // OEP + SizeOfImage + NumberOfRvaAndSizes korunur; DD'lerde VM-bölge
-    // referansları sıfırlanır (TLS/cert dışı)
-    const size_t dd = size_t(pe.opt_ofset) + (pe.x64 ? 112u : 96u);
-    for (int d = 0; d < 16; ++d) {
-        if (d == 9) continue;  // TLS korunur (yeniden hizalanmamış — VA tabanlı
-                               // alanlar kullanıcı sorumluluğunda; dürüst not)
-        uint32_t rva = rd32(cikti, dd + size_t(d) * 8);
-        (void)rva;
-    }
+    // OEP + SizeOfImage + SizeOfHeaders; DD girdileri:
+    //   - kalan bölümlere işaret edenler DOKUNULMAZ (VA'lar korundu)
+    //   - atılan VM bölümlerine işaret edenler dürüstçe sıfırlanır [1D]
     wr32(cikti, size_t(pe.opt_ofset) + 16, yeni_oep);
-    wr32(cikti, size_t(pe.opt_ofset) + 56, va_imlec);
+    wr32(cikti, size_t(pe.opt_ofset) + 56, va_son);
+    wr32(cikti, size_t(pe.opt_ofset) + 60,
+         uint32_t((tablo_son + dosya_hizalama - 1) & ~(dosya_hizalama - 1)));
+    {
+        const size_t dd = size_t(pe.opt_ofset) + (pe.x64 ? 112u : 96u);
+        int sifirlanan = 0;
+        for (int d = 0; d < 16; ++d) {
+            const uint32_t rva = rd32(cikti, dd + size_t(d) * 8);
+            if (!rva) continue;
+            for (const auto& b : pe.bolumler) {
+                if (!atilacak(b)) continue;
+                if (rva >= b.va && rva < b.va + b.vsz) {
+                    wr32(cikti, dd + size_t(d) * 8, 0);
+                    wr32(cikti, dd + size_t(d) * 8 + 4, 0);
+                    ++sifirlanan;
+                    break;
+                }
+            }
+        }
+        if (sifirlanan)
+            sonuc.notlar += (sonuc.notlar.empty() ? "" : " · ") +
+                            std::to_string(sifirlanan) +
+                            " DD girdisi sıfırlandı (atılan bölüme işaret "
+                            "ediyordu)";
+    }
     for (const auto& b : pe.bolumler)
         if (atilacak(b)) sonuc.atilan_bolumler.push_back(b.ad);
     sonuc.yeni_oep = yeni_oep;
     sonuc.cikti = std::move(cikti);
-    sonuc.notlar = "strip-vmp: " + std::to_string(sonuc.atilan_bolumler.size()) +
-                   " bölüm atıldı · " + std::to_string(kalan.size()) +
-                   " bölüm yeniden hizalandı · yeni SizeOfImage=" +
-                   std::to_string(va_imlec) +
-                   " · .rsrc/.pdata RVA'ları bölüm-içi kalır (yeniden "
-                   "konumlama yalnız bölüm TAŞINDIĞINDA gerekir — burada "
-                   "hamdüzen korunur)";
+    sonuc.notlar += std::string(sonuc.notlar.empty() ? "" : " · ") +
+                    "strip-vmp: " + std::to_string(sonuc.atilan_bolumler.size()) +
+                    " bölüm atıldı · " + std::to_string(kalan.size()) +
+                    " bölüm korundu (özgün VA'larla — DD/reloc/TLS "
+                    "referansları geçerli) · ham düzen compaktlandı · yeni "
+                    "SizeOfImage=" + std::to_string(va_son);
     (void)yeni_ad;
+    (void)n_bolum;
     return sonuc;
 }
 

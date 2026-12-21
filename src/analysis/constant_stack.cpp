@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 
@@ -27,13 +28,24 @@ std::string kayit_ailesi(const std::string& kayit) {
     for (const auto& aile : aileler)
         for (const char* ad : aile)
             if (*ad && kayit == ad) return aile[0];
-    if (kayit.size() >= 2 && kayit[0] == 'r' && kayit[1] >= '8' &&
-        kayit[1] <= '5') {
-        // r8..r15 → kök "r8"; r8d/r8w/r8b dahil
-        std::string kok = kayit.substr(0, 2);
-        if (kayit == kok || kayit == kok + "d" || kayit == kok + "w" ||
-            kayit == kok + "b")
-            return kok;
+    // r8..r15 (+ d/w/b sonekleri) — rakip-AI denetimi: eski koşul
+    // `kayit[1] >= '8' && kayit[1] <= '5'` ASCII'de ('8'=56 > '5'=53) HER
+    // ZAMAN yanlıştı; r10..r15 ise 3 karakterlidir. Doğru çözüm: 'r'
+    // sonrası 1-2 rakamı sayısal ayrıştır (8..15) + sonek doğrulaması.
+    if (kayit.size() >= 2 && kayit[0] == 'r' &&
+        isdigit(unsigned(kayit[1]))) {
+        uint32_t no = 0;
+        size_t i = 1;
+        for (; i < kayit.size() && isdigit(unsigned(kayit[i])); ++i)
+            no = no * 10 + uint32_t(kayit[i] - '0');
+        if (no >= 8 && no <= 15 && i < kayit.size()) {
+            const std::string kok = kayit.substr(0, i);
+            const std::string sonek = kayit.substr(i);
+            if (sonek == "d" || sonek == "w" || sonek == "b")
+                return kok;
+        } else if (no >= 8 && no <= 15 && i == kayit.size()) {
+            return kayit;  // tam kök: "r8".."r15"
+        }
     }
     return {};
 }

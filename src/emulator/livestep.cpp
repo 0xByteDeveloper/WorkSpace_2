@@ -929,6 +929,23 @@ void LivestepMotor::x64_shim_katmani_kur(const PE32& pe) {
 
 /// x64 sahte modül: PE32+ başlığı + gerçek IMAGE_EXPORT_DIRECTORY
 /// (Tier-S: modul_yaz'ın x64 karşılığı — kancalar shim_cagrisi'nde).
+///
+/// Faz-A (rakip-AI denetimi) düzeltmeleri:
+///   1) NumberOfRvaAndSizes PE32+'ta opt+108'dir (eskiden x86 ofseti olan
+///      92 yazılıyordu — 92, SizeOfHeapReserve'in (8 bayt, opt+24..32)
+///      değil PE32+ düzende +92'den itibaren gelen 64-bit yığın alanlarının
+///      ortasına denk düşer; sıkı PE okuyucu DataDirectory sayısını 0
+///      görüp export dizini YOK sayıyordu).
+///   2) NumberOfFunctions/NumberOfNames GERÇEK kanca sayısıyla yazılır ve
+///      Functions/Names/Ordinals dizileri doldurulur (eskiden 0/0 + boş
+///      tablolar — export-okuyan kod API'leri hiç çözemezdi).
+struct PeOptionalOfsetler {
+    size_t rva_sayisi_ofseti;   // NumberOfRvaAndSizes
+    size_t veri_dizini_ofseti;  // DataDirectory[0]
+};
+constexpr PeOptionalOfsetler PE32_OFSETLER{92, 96};    // PE32
+constexpr PeOptionalOfsetler PE32PLUS_OFSETLER{108, 112};  // PE32+
+
 void LivestepMotor::modul_yaz64(uint32_t modul, const char* dll_adi) {
     uc_engine* uc = impl_->uc;
     const uint32_t EXPORT_RVA = 0x2000, FONK_RVA = 0x2100, ADLAR_RVA = 0x2200,
@@ -972,27 +989,59 @@ void LivestepMotor::modul_yaz64(uint32_t modul, const char* dll_adi) {
     w32(36, 0x200);
     w32(56, 0x10000);
     w32(60, 0x200);
-    w32(92, 16);              // NumberOfRvaAndSizes
-    w32(112, EXPORT_RVA);     // DD[0].rva (PE32+ DD ofseti)
-    w32(116, 40);
+    w32(PE32PLUS_OFSETLER.rva_sayisi_ofseti, 16);  // NumberOfRvaAndSizes=16
+    // (eskiden x86 ofseti 92 yazılıyordu — PE32+'ta yanlış alan)
+    w32(PE32PLUS_OFSETLER.veri_dizini_ofseti, EXPORT_RVA);  // DD[0].rva
+    // DD[0].boyut aşağıda GERÇEK kanca sayısıyla güncellenir
     ust.insert(ust.end(), opt.begin(), opt.end());
     uc_mem_write(uc, modul + 0x40, ust.data(), ust.size());
-    // export: boş işlev tablosu (isimler shim kancalarıyla çözülür)
+    // export: GERÇEK işlev/isim/sıra tabloları (rakip-AI denetimi: eskiden
+    // NumberOfFunctions=0/NumberOfNames=0 + boş tablolar yazılıyordu —
+    // export-okuyan kod API adlarını hiç çözemezdi). Kancalar api_yaz()
+    // tarafından impl_->shim_adres_ad'e zaten yazıldı; bu modül aralığına
+    // düşenler sıralı olarak tabloya dökülür (x86 modul_yaz ile parite).
+    std::vector<std::pair<uint32_t, std::string>> kancalar;
+    for (const auto& [va, ad] : impl_->shim_adres_ad)
+        if (va >= modul && va < modul + 0x10000)
+            kancalar.emplace_back(va, ad);
+    std::sort(kancalar.begin(), kancalar.end());
+    const uint32_t n = uint32_t(kancalar.size());
     uint32_t isim_ofset = 0;
-    for (const char* p = dll_adi; *p; ++p) ++isim_ofset;
-    ++isim_ofset;
+    for (uint32_t i = 0; i < n; ++i)
+        isim_ofset += uint32_t(kancalar[i].second.size()) + 1;
     const uint32_t modul_adi_rva = ISIM_RVA + isim_ofset;
     uint8_t ed[40] = {0};
     auto ed32 = [&](size_t o, uint32_t v) { memcpy(ed + o, &v, 4); };
-    ed32(0x0C, modul_adi_rva);
-    ed32(0x10, 1);
-    ed32(0x14, 0);  // NumberOfFunctions=0 (stub yok — shim kanca bölgesi)
-    ed32(0x18, 0);  // NumberOfNames=0
-    ed32(0x1C, FONK_RVA);
-    ed32(0x20, ADLAR_RVA);
-    ed32(0x24, SIRA_RVA);
+    ed32(0x0C, modul_adi_rva);   // Name (RVA)
+    ed32(0x10, 1);               // Base
+    ed32(0x14, n);               // NumberOfFunctions = GERÇEK kanca sayısı
+    ed32(0x18, n);               // NumberOfNames = GERÇEK kanca sayısı
+    ed32(0x1C, FONK_RVA);        // AddressOfFunctions
+    ed32(0x20, ADLAR_RVA);       // AddressOfNames
+    ed32(0x24, SIRA_RVA);        // AddressOfNameOrdinals
     uc_mem_write(uc, modul + EXPORT_RVA, ed, 40);
-    uc_mem_write(uc, modul + ISIM_RVA, dll_adi, strlen(dll_adi) + 1);
+    uint32_t im = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t fonk_rva = kancalar[i].first - modul;  // stub RVA
+        uc_mem_write(uc, modul + FONK_RVA + 4 * i, &fonk_rva, 4);
+        const uint32_t ad_rva = ISIM_RVA + im;
+        uc_mem_write(uc, modul + ADLAR_RVA + 4 * i, &ad_rva, 4);
+        const uint16_t sira = uint16_t(i);
+        uc_mem_write(uc, modul + SIRA_RVA + 2 * i, &sira, 2);
+        uc_mem_write(uc, modul + ISIM_RVA + im, kancalar[i].second.c_str(),
+                     kancalar[i].second.size() + 1);
+        im += uint32_t(kancalar[i].second.size()) + 1;
+    }
+    uc_mem_write(uc, modul + modul_adi_rva, dll_adi, strlen(dll_adi) + 1);
+    // DD[0].boyut: export dizini + dizilerin yaklaşık üst sınırı
+    // (opt başlangıcı = modul + 0x40('PE'+COFF 24B) → DD ofseti opt-içi)
+    {
+        uint32_t dd_boyut = 40 + n * 10;
+        uc_mem_write(uc,
+                     modul + 0x40 + 24 +
+                         PE32PLUS_OFSETLER.veri_dizini_ofseti + 4,
+                     &dd_boyut, 4);
+    }
 }
 
 // ── Faz-4.5 (denetim livestep-e): IAT bağlama ──────────────────────────────
@@ -1014,11 +1063,13 @@ void LivestepMotor::iat_bagla(const PE32& pe) {
         memcpy(&ft, pe.veri.data() + d + 16, 4);   // FirstThunk
         if (oft == 0 && ft == 0) break;            // tanımlayıcı dizisi sonu
         // DLL adı (Descriptor+12) — ApiSetMap yönlendirmesi için okunur
+        // (rakip-AI denetimi: eskiden `rva_ham(ad_rva + 2)` yazılıyordu —
+        // DLL adının İLK 2 KARAKTERİ kesiliyordu: "kernel32.dll"→"rnel32.dll")
         std::string dll_adi;
         {
             uint32_t ad_rva = 0;
             memcpy(&ad_rva, pe.veri.data() + d + 12, 4);
-            auto ao = pe.rva_ham(ad_rva + 2);
+            auto ao = pe.rva_ham(ad_rva);
             if (ao && *ao < pe.veri.size())
                 for (size_t q = *ao;
                      q < pe.veri.size() && dll_adi.size() < 64; ++q) {
@@ -1069,7 +1120,7 @@ void LivestepMotor::iat_bagla(const PE32& pe) {
 }
 
 // ── Faz-4.5 tanılama API'leri ──────────────────────────────────────────────
-bool LivestepMotor::bellek_oku(uint32_t va, void* cikti, size_t boyut) const {
+bool LivestepMotor::bellek_oku(uint64_t va, void* cikti, size_t boyut) const {
     return impl_->uc &&
            uc_mem_read(impl_->uc, va, cikti, boyut) == UC_ERR_OK;
 }
@@ -1206,22 +1257,86 @@ void LivestepMotor::shim_cagrisi(uint32_t adres) {
                     s.arena_ustu += uint32_t(boyut);
                 }
             }
-        } else if (ad == "GetModuleHandleA" || ad == "GetModuleHandleW") {
+        } else if (ad == "GetModuleHandleA" || ad == "GetModuleHandleW" ||
+                   ad == "LoadLibraryA" || ad == "LoadLibraryW" ||
+                   ad == "GetModuleHandleExA" || ad == "GetModuleHandleExW") {
             // RCX=null → süreç görüntüsü; aksi halde Ldr'dan ara
+            // (rakip-AI denetimi: LoadLibrary* x64 dalında YOKTU —
+            // x86 dalıyla parite)
             if (!rcx) {
                 sonuc = impl_->image_base64;
             } else {
+                const bool genis =
+                    (ad.find('W') != std::string::npos);
                 std::string isim;
                 for (int q = 0; q < 64; ++q) {
                     uint8_t ch = 0;
-                    if (uc_mem_read(uc, rcx + q, &ch, 1) != UC_ERR_OK || !ch)
+                    if (uc_mem_read(uc, rcx + q * (genis ? 2 : 1), &ch, 1) !=
+                            UC_ERR_OK ||
+                        !ch)
                         break;
-                    isim += char(tolower(ch));
+                    if (ch >= 32) isim += char(tolower(ch));
                 }
                 uint32_t taban32 = 0;
                 if (ldr_modul_tabani(isim.c_str(), taban32))
                     sonuc = taban32;
+                else if (isim.find("user32") != std::string::npos)
+                    sonuc = 0x7CA00000;  // bilinmeyen modül → sahte taban
             }
+        } else if (ad == "GetProcAddress") {
+            // (rakip-AI denetimi: x64 dalında YOKTU — RDX'deki isim
+            // shim kanca tablosundan çözülür)
+            std::string isim;
+            for (int q = 0; q < 64; ++q) {
+                uint8_t ch = 0;
+                if (uc_mem_read(uc, rdx + q, &ch, 1) != UC_ERR_OK || !ch)
+                    break;
+                isim += char(ch);
+            }
+            bool bulundu = false;
+            for (const auto& [va, api] : impl_->shim_adres_ad)
+                if (api == isim) {
+                    sonuc = va;
+                    bulundu = true;
+                    break;
+                }
+            (void)bulundu;  // bulunamazsa 0 — dürüst
+        } else if (ad == "VirtualProtect") {
+            // RCX=adres · RDX=boyut · R8=yeni koruma · R9=eski koruma ptr
+            if (r9)
+                uc_mem_write(uc, r9, "\x40\x00\x00\x00", 4);  // PAGE_READ
+            sonuc = 1;
+        } else if (ad == "NtProtectVirtualMemory") {
+            // RCX=hProc · RDX=&base · R8=&size · R9=yeni koruma ·
+            // [RSP+0x28]=eski koruma ptr (x64: 5. arg yığında)
+            uint64_t eski_ptr = 0;
+            uc_mem_read(uc, rsp + 0x28, &eski_ptr, 8);
+            if (eski_ptr)
+                uc_mem_write(uc, eski_ptr, "\x40\x00\x00\x00", 4);
+            sonuc = 0;  // STATUS_SUCCESS
+        } else if (ad == "IsDebuggerPresent") {
+            sonuc = 0;  // shim modu: hata ayıklayıcı YOK (açık beyan)
+        } else if (ad == "GetVersion") {
+            sonuc = 0x0A280105;  // Win10 benzeri
+        } else if (ad == "GetTickCount" || ad == "GetLastError" ||
+                   ad == "TlsAlloc") {
+            sonuc = 0;
+        } else if (ad == "GetCurrentProcess") {
+            sonuc = 0xFFFFFFFFFFFFFFFFull;  // sahte süreç tanıtıcısı
+        } else if (ad == "GetProcessHeap") {
+            sonuc = 0x00410000;  // sahte yığın tanıtıcısı
+        } else if (ad == "CloseHandle" || ad == "Sleep" ||
+                   ad == "SetLastError" || ad == "VirtualFree") {
+            sonuc = 1;
+        } else if (ad == "lstrlenA") {
+            uint64_t boyut = 0;
+            for (int q = 0; q < 4096; ++q) {
+                uint8_t ch = 0;
+                if (uc_mem_read(uc, rcx + q, &ch, 1) != UC_ERR_OK || !ch)
+                    break;
+                ++boyut;
+            }
+            sonuc = boyut;
         } else if (ad == "NtOpenSection" || ad == "ZwOpenSection") {
             sonuc = 0xC0000034;  // STATUS_OBJECT_NAME_NOT_FOUND (VM-detect)
         } else if (ad == "NtRaiseHardError") {
@@ -1555,7 +1670,7 @@ void LivestepMotor::x64_shim_katmani_kur(const PE32&) {}
 void LivestepMotor::modul_yaz64(uint32_t, const char*) {}
 void LivestepMotor::shim_cagrisi(uint32_t) {}
 void LivestepMotor::iat_bagla(const PE32&) {}
-bool LivestepMotor::bellek_oku(uint32_t, void*, size_t) const { return false; }
+bool LivestepMotor::bellek_oku(uint64_t, void*, size_t) const { return false; }
 int LivestepMotor::iat_bagli_sayisi() const { return 0; }
 bool LivestepMotor::shim_bolgesinde(uint32_t) const { return false; }
 bool LivestepMotor::ldr_modul_tabani(const char*, uint32_t&) const {

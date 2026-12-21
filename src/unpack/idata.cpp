@@ -107,9 +107,14 @@ std::pair<Bytes, int> k_kuyruk_duzelt(const Bytes& k0,
 }
 
 /// Y468 birincil: geri-yazımlı .text ff15/ff25 VA-operand taraması.
+/// YALNIZ x86 modeli: x64'te FF15/FF25 disp32 RIP-göreli olduğundan mutlak
+/// VA çıkarımı YANLIŞ sonuç üretir — x64 girişte dürüstçe boş döner
+/// (rakip-AI denetimi: eskiden uint32_t dönüşümüyle üst 32 bit kesilip
+/// sessiz yanlış slot hesaplanıyordu).
 std::map<uint32_t, int> yuva_tara_text(const Bytes& fu_veri, const PE32& fu_pe,
                                        uint32_t iat_lo, uint32_t iat_hi) {
     std::map<uint32_t, int> yuvalar;
+    if (fu_pe.x64) return yuvalar;  // UNSUPPORTED_ARCHITECTURE (x86 modeli)
     // Tier-0 (denetim): elle opt+28 (ImageBase) okuma yerine merkezi
     // mimari-farkındalıklı alan — PE32+'ta opt+28 YÜKSEK dword'dur (yanlış
     // değer üretir); goruntu_tabani64 her iki mimaride doğru tabanı taşır.
@@ -184,6 +189,18 @@ IdataRapor idata_asamasi(const PE32& pak_pe, const Bytes& pak_veri,
                          std::optional<Bytes>& fu3_cikti) {
     IdataRapor sonuc;
     fu3_cikti.reset();
+
+    // Mimari kapısı (rakip-AI denetimi): .idata yeniden-inşası x86 mutlak-VA
+    // FF15/FF25 modeline bağlıdır; x64 RIP-göreli modeli henüz uygulanmadı —
+    // sessizce yanlış 32-bit sonuç üretmek yerine AÇIK reddet.
+    if (pak_pe.x64 || fu_pe.x64) {
+        sonuc.durum = "hata";
+        sonuc.neden =
+            "UNSUPPORTED_ARCHITECTURE — İDATA yeniden-inşası x86 mutlak-VA "
+            "FF15/FF25 koçan modeli gerektirir; x64 RIP-göreli analizi "
+            "henüz uygulanmadı (dürüst reddi)";
+        return sonuc;
+    }
 
     // 1) OKV bağlamı
     auto kayitlar = kayit_dizisi_bul(pak_pe, pak_veri, akislar);

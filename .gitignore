@@ -17,3 +17,4 @@ compile_commands.json
 build-asan/
 *.lift*
 ImguimDemo.vmp.exe.lift*
+build*/

@@ -284,32 +284,52 @@ BoruSonuc boru_hatti(const std::string& girdi_yolu, const Asamalar& asamalar,
                                         ref_veri->begin() +
                                             std::min<size_t>(mt_o->ham + mt_o->rsz,
                                                              ref_veri->size()));
-                                    const Bytes* text_p_ptr;
+                                    // Rakip-AI denetimi (P1): text_p_ptr bazı
+                                    // akışlarda HİÇ atanmadan kocan_geri_yaz'a
+                                    // aktarılabiliyordu (GCC -Wmaybe-uninitialized).
+                                    // Artık her iki yol da başarısızsa dürüst
+                                    // atlama mesajı üretilir.
+                                    const Bytes* text_p_ptr = nullptr;
                                     Bytes text_p_tampon;
                                     auto it = akislar.find(mt_p->va);
-                                    if (it != akislar.end())
+                                    if (it != akislar.end()) {
                                         text_p_ptr = &it->second;
-                                    else if (size_t(mt_p->ham) + mt_p->rsz <= pak_pe->veri.size()) {
+                                    } else if (size_t(mt_p->ham) + mt_p->rsz <=
+                                               pak_pe->veri.size()) {
                                         text_p_tampon.assign(
                                             pak_pe->veri.begin() + mt_p->ham,
                                             pak_pe->veri.begin() + mt_p->ham + mt_p->rsz);
                                         text_p_ptr = &text_p_tampon;
                                     }
+                                    if (!text_p_ptr) {
+                                        s.ozet_satirlari.push_back(
+                                            "  [v2] paketli .text akışı bulunamadı "
+                                            "(LZMA akışı da ham bölge de "
+                                            "okunamadı) — koçan geri-yazımı "
+                                            "atlandı");
+                                    }
                                     PE32 fu_pe2(fu);
                                     const Bolum* mt_fu2 = fu_pe2.metin_bolumu();
-                                    if (!mt_fu2 ||
-                                        size_t(mt_fu2->ham) + mt_fu2->rsz > fu.size()) {
+                                    if (text_p_ptr &&
+                                        (!mt_fu2 ||
+                                         size_t(mt_fu2->ham) + mt_fu2->rsz > fu.size())) {
                                         s.ozet_satirlari.push_back(
                                             "  [v2] FULLUNPACK .text bulunamadı");
-                                    } else {
+                                    } else if (text_p_ptr) {
                                     Bytes text_fu(
                                         fu.begin() + mt_fu2->ham,
                                         fu.begin() + size_t(mt_fu2->ham) + mt_fu2->rsz);
                                     auto v2 = kocan_geri_yaz(
                                         text_fu, text_o, *text_p_ptr, orj_pe,
                                         *pak_pe, fu_pe2);
+                                    if (v2.desteklenmeyen_mimari) {
+                                        // x64: geri-yazım yapılmadı — dürüst not
+                                        s.ozet_satirlari.push_back(
+                                            "  [v2] " + v2.mimari_not);
+                                    }
                                     Bytes fu2_yeni = fu;
-                                    if (v2.restore.size() <=
+                                    if (!v2.desteklenmeyen_mimari &&
+                                        v2.restore.size() <=
                                         std::min<size_t>(mt_fu2->rsz,
                                                          fu2_yeni.size() - mt_fu2->ham)) {
                                         memcpy(fu2_yeni.data() + mt_fu2->ham,

@@ -2,6 +2,7 @@
 #include "vmp/analysis/vmp_profiler.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 #include "vmp/core/disasm.hpp"
@@ -249,22 +250,35 @@ bool cpuid_handler_dogrula(const PE32& pe, uint32_t cpuid_rva,
             if (taban != 16) return false;
             taban = (bayt[2] & 7) + ((bayt[0] & 1) ? 8 : 0);
         }
-        // store-slice: mov [taban+disp], r32 — opcode 89 /r (REX'siz, REX.R'siz)
-        if (taban != 16 && bayt[0] == 0x89 && t.op[0].tip == disasm::Operand::Tip::BELLEK) {
+        // store-slice: mov [taban+disp], r32 — opcode 89 /r.
+        // Rakip-AI denetimi (r8..r15): REX.B'li form (41 89 /r — taban
+        // r8..r15) artık kabul edilir; REX.R'li formlar (44/45 89 — kaynak
+        // genişletilmiş) CPUID-çıktı (eax..edx) modeline uymadığından
+        // dışlanır; REX.W 64-bit kaynak src.bitler==32 ile elenir.
+        const bool op89_gecerli =
+            bayt[0] == 0x89 ||                       // REX'siz
+            (bayt[0] == 0x41 && bayt[1] == 0x89);    // REX.B (r8..r15 taban)
+        if (taban != 16 && op89_gecerli &&
+            t.op[0].tip == disasm::Operand::Tip::BELLEK) {
             // Zydis operandından: taban kaydı + sapma + kaynak kaydı
             const auto& mem = t.op[0];
             const auto& src = t.op[1];
             if (src.tip == disasm::Operand::Tip::KAYIT && src.bitler == 32 &&
                 mem.indeks.empty()) {
-                // taban numarasını yazmaç adından çöz
+                // taban numarasını yazmaç adından çöz — r8..r15 dahil
+                // (REX.B'li kodlamada taban 8..15 olabilir; eski koşul
+                // 'ad[1]>=\'8\'&&ad[1]<=\'5\'' ASCII'de hep yanlıştı)
                 auto taban_no = [](const std::string& ad) -> unsigned {
                     static const char* adlar8[] = {"rax", "rcx", "rdx", "rbx",
                                                    "rsp", "rbp", "rsi", "rdi"};
                     for (unsigned i = 0; i < 8; ++i)
                         if (ad == adlar8[i]) return i;
-                    if (ad.size() >= 2 && ad[0] == 'r' && ad[1] >= '8' &&
-                        ad[1] <= '5' && ad[2] == '\0')
-                        return unsigned(ad[1] - '0');
+                    if (ad.size() >= 2 && ad[0] == 'r' &&
+                        ad.find_first_not_of("0123456789", 1) ==
+                            std::string::npos) {
+                        const unsigned no = unsigned(std::atoi(ad.c_str() + 1));
+                        if (no >= 8 && no <= 15 && ad.size() <= 3) return no;
+                    }
                     return 16;
                 };
                 unsigned rm = taban_no(mem.taban);
@@ -275,9 +289,19 @@ bool cpuid_handler_dogrula(const PE32& pe, uint32_t cpuid_rva,
                                                        "esi", "edi"};
                         for (unsigned i = 0; i < 8; ++i)
                             if (ad == adlar8[i]) return i;
-                        if (ad.size() >= 3 && ad[0] == 'r' && ad[1] >= '8' &&
-                            ad[1] <= '5')
-                            return unsigned(ad[1] - '0');
+                        // r8d..r15d (REX.R kaynak) → 8..15; CPUID slice
+                        // eşlemesinde muhafazakar davran (reg<4 koşulu bunları
+                        // eler — yanlış pozitif üretmez)
+                        if (ad.size() >= 3 && ad[0] == 'r' &&
+                            ad.back() == 'd' &&
+                            ad.substr(1, ad.size() - 2)
+                                    .find_first_not_of("0123456789") ==
+                                std::string::npos) {
+                            const unsigned no =
+                                unsigned(std::atoi(ad.c_str() + 1));
+                            if (no >= 8 && no <= 15 && ad.size() <= 4)
+                                return no;
+                        }
                         return 16;
                     };
                     unsigned reg = kaynak_no(src.kayit);

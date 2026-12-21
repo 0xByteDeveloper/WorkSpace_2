@@ -57,7 +57,7 @@ DETECTION_ONLY / EXPERIMENTAL / NOT_IMPLEMENTED / BLOCKED.
 | Faz 0-4.5 (koruma/anti-analiz/sentinel/faz1/emulatu/faz2/faz3/livestep×2/layer-kuyruk/fonksiyon) | önceden yeşil (404 taban) |
 | Tier-A/S/SSS/GOD | 64+51+41 = 156/156 |
 | **P0/P1 entegrasyon (YENİ)** | **52/52** (bütünlük 9 · üç-durum 12 · boru/verify 7 · envanter 15 · SSN 2 · fazlalık taşımalar) |
-| **TOPLAM** | **~457/457** (tam sayı final koşuda) |
+| **TOPLAM** | **456/456** (final koşu — FINAL_DONE exit=0) |
 | Atlanan test | yok (zydis'siz geri-düşüş derlemesi ayrıca doğrulandı; unicorn'suz stub derlemesi mevcut) |
 
 ## 5. Değişen dosyalar (bu oturum)

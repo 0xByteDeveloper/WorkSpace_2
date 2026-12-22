@@ -1,7 +1,32 @@
 # STATE — Kaldığın Yerden Eksiksiz Devam Noktası
 
-**Son güncelleme:** 21.12.2026 · **FAZ-A (üç-rakip-AI ortak denetimi: ChatGPT + Gemini + Qwen) bug-fix turu** · **Repo:** WorkSpace_2 (tek kanonik C++ ağacı) · **Sürüm:** vmp-suite 1.1.0
-**Durum:** 10 somut kod hatası kapatıldı (PE32+ 108 ofseti · r8..r15 ASCII · .iat slot/boyut/sonlandırıcı/RVA · strip-VA koruma · x64 export/GetProcAddress/LoadLibraryA/VirtualProtect · iat_bagla +2 · oep64 üretim bağlantısı · x64 dürüst UNSUPPORTED_ARCHITECTURE · b4 taşması · printf UB · text_p_ptr · bozuk GF(2) kopyası) · **her düzeltme için kırıcı regresyon testi (tests/faz_a_tests.cpp — 92 kontrol)** · fallback 354/354 · full (Zydis+Unicorn) 549/549 · 0 compiler warning
+**Son güncelleme:** 22.12.2026 · **FAZ-A.5 (ikili denetim: kullanıcı + Gemini) — yalnız 2 doğrulanmış sınır hatası** · **Repo:** WorkSpace_2 (tek kanonik C++ ağacı) · **Sürüm:** vmp-suite 1.1.0
+**Durum:** [1E] pe_rebuilder 5-bayt E8/E9 penceresine 6-bayt FF15/FF25 taşması KAPANDI (kanıtlı talimat penceresi + E8/E9→.tramp trambolini + dürüst atlama sayaçları) · [2] livestep ldr_modul_tabani x64 DllBase uint32_t kesilmesi KAPANDI (uint64_t imza + çağrı zinciri) · **kırıcı regresyon: tests/faz_a5_tests.cpp (49 kontrol) + tier-s S4 gerçek-talimat sınır kontrolleri** · Release Full (Zydis 4.0 + Unicorn 2.1) **607/607** · Release Fallback **396/396** (A5-2 Unicorn'suz ortamda dürüst SKIP) · **ASAN+UBSAN (fallback) 396/396 · 0 sanitizer hatası** (~70 dk koşu; 16 dürüst SKIP satırı) · **KIRICI KANIT: eski pe_rebuilder.cpp ile yeni testler 14 KALDI (sonraki talimat BOZULMADI kontrolleri düşer — taşma gerçekti); yeni kodla 607/607** · derleme uyarısı: bu sandbox'ta (GCC 14.2, -O3) bozulmamış e926a8b **16 uyarı** üretir — bu oturumun diff'i 0 YENİ uyarı ekler (STATE'in eski "0 uyarı" iddiası bu ortamda yeniden üretilemiyor — dürüst düzeltme)
+
+---
+
+## FAZ-A.5 OTURUMU (ikili denetim — "yalnız iki doğrulanmış hata; Faz B/C/D'ye geçme")
+
+Denetim talimatı: "pe_rebuilder 5-bayt E8 üzerine 6-bayt yazması + livestep x64 DllBase kesilmesi. Yeni mimari ya da bağımsız modül oluşturma; mevcut kodu düzelt ve gerçek üretim akışına uygun testlerle kanıtla. Gerçek ölçüm sıfırsa sıfır raporla; testleri yalnızca yeşil göstermek için değiştirme."
+
+| # | Hata (kaynak satırı teyitli) | Düzeltme | Kırıcı test |
+|---|---|---|---|
+| 1E | **pe_rebuilder.cpp `iat_insaa_ve_yama`** — `resume_rva - xfer_rva == 5` (çıplak 5-bayt E8/E9) durumunda bile 6 bayt (FF15/FF25 + disp32) yazılıyordu → **sonraki talimatın ilk baytı eziliyordu**; tier-s fixture'ındaki 0x90 dolgusu bunu gizliyordu. Ek olarak: k_vm_jmp kayıtlarında `resume-xfer` pencere ile İLGİLİ DEĞİL (VM-çıkış hedefi) → eski `min(gap,16)` NOP dolgusu KANITSIZ 16 bayta kadar yazabilirdi | **Kanıtlı talimat penceresi** `[xfer, xfer+uzunluk)`: uzunluk Zydis'ten `XferKaydi.uzunluk → StubAnaliz.uzunluk → CozulmusKocan.uzunluk` (yeni zincir; k_vm_call için `resume==xfer+uzunluk` eşitliğinden türetme yedekli). resume_rva+ ve xfer-1 (kanıtsız push öneki) ASLA yazılmaz. uzunluk≥6 → yerinde FF15/FF25/8B + pencere sonuna 90 dolgusu · uzunluk==5 → **E8/E9 rel32 → yeni YÜRÜTÜLEBİLİR .tramp bölümü** (0x60000020, 8B/girdi: FF25[slot]+CC CC; x86 abs32 / x64 RIP-rel32, menzil denetimli) · uzunluk<5 ya da kanıt yok ya da kayıtlı resume çelişkili → **dürüst atlama + neden sayacı** (IatInsaaSonuc.atlanan_kocan/trambolin_kocan + notlar). Yan düzeltmeler: x86 5-bayt mov+EAX → A1 moffs32; x64 mov r8..r15 hedefi için REX.R 0x44 (eski kod REX'siz kayit&7 ile r0..r7'ye YAZIYORDU — ölü yol ama yanlış kodlamaydı); bölüm başlığı yer payı 2×40 | faz_a5_tests A5-1 (8 site: 2 trambolin + 1 yerinde + 1 A1 + 4 dürüst atlama; sonraki talimatlar bayt-bayt doğrulanır) · A5-1b (x64 RIP-rel trambolin) · tier-s S4 (koçan sonrası GERÇEK mov/sub talimatları — eski kodda KIRILIR: kanıtlandı) |
+| 2 | **livestep.cpp `ldr_modul_tabani(uint32_t&)`** — x64 dalı DllBase'yi 8 bayt okuyup `taban = uint32_t(t)` ile kesiyordu → 0x140000000 tabanlı x64 hedefte 0x40000000 dönüyordu; LoadLibraryA/GetModuleHandle x64 dalı da dar türü kullanıyordu | İmza `uint64_t& taban` (tek kanonik); x64: kesmesiz aktarım · x86: 4 bayt oku + genişlet (davranış aynı) · `shim_cagrisi` LoadLibrary* x64 dalı `uint64_t taban64` ile RAX'a tam taban yazar · 4 test çağrı noktası uint64_t'e taşındı | faz_a5_tests A5-2: (a) doğrudan `ldr_modul_tabani("vmp_target.exe")==0x140000000` (eski kodda 0x40000000) · (b) UÇTAN UCA x64 koşu: `LoadLibraryA("vmp_target.exe")` → RAX=0x140000000 (Ldr→API dönüşü kesilmesiz) · (c) x86 parite: kernel32 tabanı değişmedi |
+
+**Kırıcı-kanıt deneyi (bu oturumda koşuldu):** `src/unpack/pe_rebuilder.cpp` eski (e926a8b) sürümüne döndürülüp yeni test korpusu koşuldu → **tier-s 8 KALDI ("koçan sonrası mov eax,imm32 talimatı BOZULMADI" dahil) + faz-a5 6 KALDI** — 6-bayt taşması gerçek talimat üzerinde GÖZLEMLENDİ. Yeni cpp geri yüklenince 607/607.
+
+**Test korpusundaki yer:** `tests/faz_a5_tests.cpp` (yeni — A5-1/A5-1b/A5-2, full modda 49 kontrol; fallback'te 42 — A5-2 Unicorn-bağımlı dürüst SKIP) + tier-s S4 genişletildi (gerçek talimatlar + E8/E9/tramp doğrulamaları). Mevcut faz_a A2 kayıtlarına kanıtlı `uzunluk=6` alanı eklendi (6-bayt FF15/FF25 aktarımları — assertion'lar değişmedi).
+
+**Kritik dersler (Faz-A.5):**
+1. **NOP dolgulu fixture gerçek bug'ı gizler** (Faz-A ders 1'in devamı): 5-bayt taşmayı yakalamak için koçan sonrası bayt 0x90 DEĞİL gerçek talimat ilk baytı olmalı.
+2. **PE bölüm adı alanı 8 bayttır** — ".vmptramp" (9 karakter) sessizce ".vmptram" kesilir; ilk derlemede yakalandı (bolum() araması boşa düştü).
+3. **Yama penceresi KANITLA sınırlanmalı**: `resume-xfer` gap'i yalnız k_vm_call için pencere bilgisi taşır; k_vm_jmp'ta resume VM-çıkış hedefidir — pencere = Zydis-kanıtlı talimat uzunluğu, başka hiçbir şey.
+4. **resume==0 "kayıt yok"tur, "çelişki" değil**: kayıtsız dönüş adresi doğal call semantiğiyle yamanır; yalnız KAYITLI ve talimat sonuyla ÇELİŞEN resume reddedilir (üretim sınıflayıcısı resume'u her zaman kaydeder).
+5. **REX önekleri rol bazlıdır**: 8B /r'da hedef REG alanıdır → r8..r15 hedefi REX.R (0x44) ister; REX.B (0x41) RM/tabandır (41 89 /r store-slice'ta doğruydu — aynı 0x41'i load-hedefe kopyalama tuzağı).
+6. **Ortam-farkı uyarı gerçekçiliği**: "0 uyarı" iddiası GCC 14.2/-O3 sandbox'ta yeniden üretilemiyor (temiz e926a8b = 16 uyarı, 9'u proje kodu); dürüst rapor = temel-sürüm uyarı seti ile AYNI kalmak (bu oturum: 0 yeni uyarı).
+
+**Sonraki oturum (denetim talimatı doğrultusunda):** Faz B'ye TEK görev olarak başla — T↔e8 VIP köprüsü (emulatu vip_aday/coklu_yol_izle ↔ OKV T-haritası; IMGUIM 411 koçanda gerçek köprüleme oranı ölçülür; 0 çıkarsa 0 raporlanır). k_vm_mov sınıflaması + Y17 2-dilim + x64 İAT/koçan çözümlemesi ardından. Faz C/D yol haritası STATE'in alt bölümlerinde korunuyor.
 
 ---
 

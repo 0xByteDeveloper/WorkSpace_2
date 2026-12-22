@@ -15,10 +15,35 @@
 //   [1D] strip_vmp: bölüm VA'ları KORUNUR (güvenli kural — DD/.reloc/TLS/
 //        .pdata/.rsrc-bölüm-içi RVA'lar geçerliliğini korur); atılan VM
 //        bölümlerine işaret eden DataDirectory girdileri dürüstçe sıfırlanır.
+//
+// Faz-A.5 (ikili denetim: 5-bayt taşması + x64 DllBase kesilmesi) düzeltmesi:
+//   [1E] TALİMAT-SINIRI GÜVENLİ YAMA. Eski kod `resume_rva - xfer_rva == 5`
+//        (çıplak 5 baytlık E8/E9) durumunda bile 6 bayt (FF15/FF25 + disp32)
+//        yazıyordu → SONRAKİ TALİMATIN İLK BAYTI eziliyordu (NOP dolgulu
+//        test fixture'ı bunu gizliyordu). Yeni kural:
+//        - Kanıtlı pencere [xfer_rva, xfer_rva+uzunluk) — uzunluk Zydis
+//          çözümlemesinden (XferKaydi→StubAnaliz→CozulmusKocan.uzunluk);
+//          k_vm_call için resume==xfer+uzunluk eşitliğinden türetilebilir.
+//          resume_rva ve sonrası DOKUNULMAZ; xfer_rva-1'deki muhtemel push
+//          öneki KANITSIZDIR → asla yama alanına katılmaz (denetim kuralı:
+//          "önceki baytta push reg bulunması tek başına 6 bayt alan kanıtı
+//          DEĞİLDİR").
+//        - uzunluk >= 6: yerinde FF15/FF25 (veya 8B mov) + pencere sonuna
+//          kadar 90 dolgusu (eski davranış, artık sınırlı).
+//        - uzunluk == 5: yerinde 5 baytlık E8 (call) / E9 (jmp) rel32 →
+//          yeni YÜRÜTÜLEBİLİR .tramp bölümünde FF25 [slot] trambolini.
+//          Çağrı semantiği: E8 dönüş adresi iter (xfer+5 == kanıtlı resume),
+//          trambolin FF25 IAT yuvasına atlar, API ret ile resume'ya döner.
+//          x86 mov+5 bayt pencere: A1 <abs32> (yalnız EAX); aksi dürüst atlama.
+//        - uzunluk < 5 ya da kanıt yok ya da call dönüş adresi talimat sonuyla
+//          uyuşmuyor: DÜRÜŞT ATLAMA + neden sayacı (asla gevşetilmiş eşleştirme
+//          ya da komşu talimat ezme YOK).
 #include "vmp/unpack/pe_rebuilder.hpp"
 
 #include <algorithm>
 #include <cstring>
+#include <map>
+#include <set>
 
 namespace vmp {
 
@@ -45,6 +70,7 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
                                 const std::string& iat_bolum_adi) {
     IatInsaaSonuc sonuc;
     Bytes f = pe.veri;
+    const uint64_t taban = pe.goruntu_tabani64;  // [Faz-A.5] planlamada da
     // ── 0) benzersiz dll!api kümesi (deterministik sıra) ───────────────────
     std::map<std::string, std::map<std::string, uint32_t>> sozluk;  // dll→api→slot
     for (const auto& k : kocanlar) {
@@ -82,6 +108,21 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
             if (boyut & 1) ++boyut;               // 2'ye hizala
         }
     boyut = (boyut + 0xFFF) & ~size_t(0xFFF);  // sayfa hizala
+    const size_t ilt_bas = (n_dll + 1) * 20;
+    const size_t iat_dizi_bas = ilt_bas + (toplam_api + n_dll) * isaretci;
+    // [Faz-A.5] slot ofsetleri ÖN-GEÇİŞLE atanır (aşağıdaki yazım döngüsüyle
+    // AYNI yineleme düzeni → aynı ofsetler; tek gerçek kaynak kalır)
+    {
+        size_t imlec = iat_dizi_bas;
+        for (const auto& [d, apis] : sozluk) {
+            for (const auto& [api, _] : apis) {
+                (void)_;
+                sozluk[d][api] = uint32_t(imlec);  // [1A] GERÇEK slot ofseti
+                imlec += isaretci;
+            }
+            imlec += isaretci;  // [1C] DLL sonlandırıcısı
+        }
+    }
     // ── 2) yeni bölüm tablosu + içerik ────────────────────────────────────
     const uint32_t e = pe.e_lfanew;
     uint16_t n_bolum = 0;
@@ -97,11 +138,13 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
     const uint32_t dosya_hizalama = pe.dosya_hizalama;
     uint32_t ham_yeni = (son_ham + dosya_hizalama - 1) & ~(dosya_hizalama - 1);
     const uint32_t va_yeni = (son_va + 0xFFF) & ~0xFFFu;
-    // bölüm tablosu genişletme: yeni başlık ham_yeni'DEN ÖNCE sığmalı —
-    // sığmıyorsa ham_yeni'yi ileri taşı (içerik yeni bölümde, çakışma yok)
+    // bölüm tablosu genişletme: yeni başlık(lar) ham_yeni'DEN ÖNCE sığmalı —
+    // sığmıyorsa ham_yeni'yi ileri taşı (içerik yeni bölümde, çakışma yok).
+    // [Faz-A.5] .iat + olası .tramp → İKİ başlık payı (trambolin sayısı
+    // burada henüz bilinmediğinden daima muhafazakâr 2×40 ayrılır)
     {
         const size_t yeni_sh_son =
-            size_t(e) + 24 + size_t(opt_boyut2) + size_t(n_bolum) * 40 + 40;
+            size_t(e) + 24 + size_t(opt_boyut2) + size_t(n_bolum) * 40 + 80;
         if (yeni_sh_son > ham_yeni)
             ham_yeni = uint32_t((yeni_sh_son + dosya_hizalama - 1) &
                                 ~(dosya_hizalama - 1));
@@ -110,9 +153,7 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
     Bytes iat_icerik(boyut, 0);
     // descriptor dizisi
     const size_t descriptor_bas = 0;
-    // ILT + IAT dizileri
-    const size_t ilt_bas = (n_dll + 1) * 20;
-    const size_t iat_dizi_bas = ilt_bas + (toplam_api + n_dll) * isaretci;
+    // (ilt_bas / iat_dizi_bas yukarıda tanımlı — ön-geçiş bunları kullandı)
     // DLL adları + Hint/Name ofsetleri (plan düzeniyle birebir)
     std::map<std::string, uint32_t> dll_ad_ofset;
     {
@@ -137,7 +178,8 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
             }
         }
     }
-    // dizileri yaz — [1A] slot ofseti sozluk'a GERÇEK değerle yazılır
+    // dizileri yaz — [1A] slot ofsetleri ön-geçişte atandı (yazım döngüsü
+    // yalnızca okur; iki imleç AYNI düzenle ilerler → özdeş ofsetler)
     size_t ilt_imlec = ilt_bas, iat_imlec = iat_dizi_bas;
     size_t di = 0;
     std::map<std::string, uint32_t> dll_iat_baslangic;
@@ -145,7 +187,6 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
         dll_iat_baslangic[d] = uint32_t(iat_imlec);
         for (const auto& [api, _] : apis) {
             (void)_;
-            sozluk[d][api] = uint32_t(iat_imlec);  // [1A] GERÇEK slot ofseti
             const uint32_t hint_ofset = api_hint_ofset[api];  // bölüm-içi
             // [Faz-A ek] thunk DEĞERİ tam RVA olmalı (va_yeni + ofset) —
             // eskiden bölüm-içi göreli ofset yazılıyordu → import-okuyucu
@@ -202,8 +243,114 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
     // DLL adları
     for (const auto& [d, ofset] : dll_ad_ofset)
         memcpy(iat_icerik.data() + ofset, d.c_str(), d.size() + 1);
-    // ── 3) dosyaya yeni bölüm ekle ────────────────────────────────────────
-    f.resize(ham_yeni + boyut, 0);
+    // ── 3) [Faz-A.5] koçan yama PLANI — kanıtlı talimat penceresi ────────
+    // Kurallar (ikili denetim):
+    //   a) Pencere = [xfer_rva, xfer_rva + uzunluk). uzunluk Zydis kanıtı
+    //      (CozulmusKocan.uzunluk); k_vm_call için sınıflayıcı
+    //      resume == xfer + uzunluk yazdığından uzunluk=0 kayıtlarda bu
+    //      eşitlikten türetilir. k_vm_jmp/k_vm_mov için kanıt yoksa ATLAMA.
+    //   b) resume_rva ve sonrası (sonraki talimat) ASLA yazılmaz.
+    //   c) xfer_rva-1 (muhtemel push öneki) kanıtsız → yama alanına ALINMAZ.
+    //   d) call yaması dönüş adresi korumalı: yerinde FF15 xfer+6'ya döner,
+    //      pencere sonuna 90 dolgusu akışı kanıtlı resume'ya taşır;
+    //      5-bayt trambolin E8'i xfer+5'i iter (== resume). resume
+    //      xfer+uzunluk değilse call yamanmaz (dönüş semantiği kanıtlanamaz).
+    enum class YamaTur { Yerinde, Trambolin, Atlama };
+    struct YamaPlani {
+        YamaTur tur;
+        uint32_t xfer_rva;
+        uint32_t uzunluk;   // kanıtlı pencere (bayt)
+        uint32_t slot_off;  // .iat-içi slot ofseti
+        bool mov_mu;
+        bool jmp_mi;
+        uint8_t kayit;
+    };
+    std::vector<YamaPlani> plan;
+    std::set<uint32_t> trambolin_slotlar;  // trambolin isteyen slot ofsetleri
+    std::map<std::string, int> atlama_nedenleri;
+    auto atla = [&](const std::string& neden) {
+        ++atlama_nedenleri[neden];
+        ++sonuc.atlanan_kocan;
+    };
+    auto slot_coz = [&](const CozulmusKocan& k) -> uint32_t {
+        auto it = sozluk.find(k.dll);
+        if (it == sozluk.end()) return 0;
+        auto jt = it->second.find(k.api);
+        if (jt == it->second.end()) return 0;
+        return jt->second;
+    };
+    for (const auto& k : kocanlar) {
+        const uint32_t slot_off = slot_coz(k);
+        if (!slot_off) {
+            atla("slot çözülemedi (dll/api sözlükte değil)");
+            continue;
+        }
+        // kanıtlı pencere uzunluğu
+        uint32_t uzunluk = k.uzunluk;
+        if (!uzunluk && !k.jmp_mi && !k.mov_mu &&
+            k.resume_rva > k.xfer_rva &&
+            uint32_t(k.resume_rva - k.xfer_rva) <= 16) {
+            // k_vm_call sınıflayıcısı resume = ret = xfer+uzunluk YAZAR →
+            // uzunluk eşitlikten kanıtla türetilir (uzunluk=0 eski kayıtlar)
+            uzunluk = k.resume_rva - k.xfer_rva;
+        }
+        if (uzunluk == 0 || uzunluk > 16) {
+            atla("talimat uzunluğu kanıtı yok");
+            continue;
+        }
+        if (k.mov_mu) {
+            // gereken alan: x64 r8..r15 → REX'li 7B · x64 r0..r7 → 6B
+            //                x86 6B (8B /r) · x86 5B yalnız EAX (A1)
+            bool yeter = false;
+            if (pe.x64)
+                yeter = uzunluk >= (k.kayit >= 8 ? 7u : 6u);
+            else if (uzunluk >= 6)
+                yeter = true;
+            else
+                yeter = (uzunluk == 5 && k.kayit == 0);  // A1: yalnız EAX
+            if (!yeter) {
+                atla("mov penceresi yetersiz (güvenli kodlama yok)");
+                continue;
+            }
+            plan.push_back({YamaTur::Yerinde, k.xfer_rva, uzunluk, slot_off,
+                            true, k.jmp_mi, k.kayit});
+            continue;
+        }
+        // call/jmp — call dönüş adresi kanıtı: resume==0 = KAYIT YOK
+        // (doğal call semantiği: FF15/E8 dönüşü talimat sonudur); yalnız
+        // KAYITLI ve talimat sonuyla ÇELİŞEN resume reddedilir
+        // (stub-ayarlı dönüş — üretim k_vm_call sınıflayıcısı resume'u
+        // HER ZAMAN xfer+uzunluk olarak kaydeder)
+        if (!k.jmp_mi && k.resume_rva != 0 &&
+            k.resume_rva != k.xfer_rva + uzunluk) {
+            atla("call dönüş adresi talimat sonuyla uyuşmuyor");
+            continue;
+        }
+        if (uzunluk >= 6) {
+            // yerinde FF15/FF25 (6B) + pencere sonuna 90 dolgusu
+            plan.push_back({YamaTur::Yerinde, k.xfer_rva, uzunluk, slot_off,
+                            false, k.jmp_mi, k.kayit});
+        } else if (uzunluk == 5) {
+            // 5-bayt pencere: E8/E9 rel32 → .tramp trambolini
+            plan.push_back({YamaTur::Trambolin, k.xfer_rva, uzunluk, slot_off,
+                            false, k.jmp_mi, k.kayit});
+            trambolin_slotlar.insert(slot_off);
+        } else {
+            atla("pencere < 5 bayt (E8/E9 sığmaz)");
+        }
+    }
+    // ── 3b) trambolin bölüm düzeni (.tramp — YÜRÜTÜLEBİLİR) ──────────
+    constexpr uint32_t TRAMP_GIRDI = 8;  // FF 25 <ref32> CC CC (6+2)
+    const uint32_t tramp_sayisi = uint32_t(trambolin_slotlar.size());
+    const uint32_t tramp_va = va_yeni + uint32_t(boyut);  // boyut sayfa-hizalı
+    const uint32_t tramp_vsz = tramp_sayisi * TRAMP_GIRDI;
+    const uint32_t tramp_rsz =
+        tramp_sayisi
+            ? ((tramp_vsz + dosya_hizalama - 1) & ~(dosya_hizalama - 1))
+            : 0;
+    const uint32_t tramp_ham = ham_yeni + uint32_t(boyut);
+    // ── 4) dosyaya yeni bölüm(ler)i ekle ──────────────────────────────────
+    f.resize(size_t(ham_yeni) + boyut + tramp_rsz, 0);
     memcpy(f.data() + ham_yeni, iat_icerik.data(), boyut);
     {
         const size_t sh = size_t(e) + 24 + opt_boyut2 + size_t(n_bolum) * 40;
@@ -215,9 +362,23 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
         wr32(f, sh + 16, uint32_t(boyut));  // RSZ
         wr32(f, sh + 20, ham_yeni);         // ham
         wr32(f, sh + 36, 0xC0000040);       // INITIALIZED|READ|WRITE
-        wr16(f, e + 6, n_bolum + 1);
+        if (tramp_sayisi) {
+            // .tramp: CODE|EXECUTE|READ — DEP altında yürütülebilir
+            const size_t sh2 = sh + 40;
+            memset(f.data() + sh2, 0, 40);
+            memcpy(f.data() + sh2, ".tramp", 6);  // 6 karakter — PE ad alanı 8 bayt
+            wr32(f, sh2 + 8, tramp_vsz);    // VSZ
+            wr32(f, sh2 + 12, tramp_va);    // VA
+            wr32(f, sh2 + 16, tramp_rsz);   // RSZ
+            wr32(f, sh2 + 20, tramp_ham);   // ham
+            wr32(f, sh2 + 36, 0x60000020);  // CODE|EXECUTE|READ
+        }
+        wr16(f, e + 6, uint16_t(n_bolum + (tramp_sayisi ? 2 : 1)));
         // SizeOfImage güncelle
-        wr32(f, size_t(pe.opt_ofset) + 56, va_yeni + uint32_t(boyut));
+        const uint32_t yeni_image_sonu =
+            tramp_sayisi ? ((tramp_va + tramp_vsz + 0xFFF) & ~0xFFFu)
+                         : (va_yeni + uint32_t(boyut));
+        wr32(f, size_t(pe.opt_ofset) + 56, yeni_image_sonu);
         // DD[1] (Import) → yeni descriptor dizisi
         const size_t dd = size_t(pe.opt_ofset) + (pe.x64 ? 112u : 96u);
         wr32(f, dd + 1 * 8, va_yeni + uint32_t(descriptor_bas));
@@ -228,56 +389,139 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
              uint32_t((toplam_api + n_dll) * isaretci));
     }
     sonuc.iat_bolum_rva = va_yeni;
+    sonuc.trambolin_bolum_rva = tramp_sayisi ? tramp_va : 0;
     sonuc.slot_sayisi = int(toplam_api);
-    // ── 4) .text koçan yamaları ───────────────────────────────────────────
-    const uint64_t taban = pe.goruntu_tabani64;
-    auto slot_va = [&](const std::string& dll, const std::string& api) -> uint64_t {
-        auto it = sozluk.find(dll);
-        if (it == sozluk.end()) return 0;
-        auto jt = it->second.find(api);
-        if (jt == it->second.end()) return 0;
-        return taban + va_yeni + jt->second;  // [1A] artık GERÇEK slot ofseti
+    // trambolin girdileri: FF 25 <slot referansı> CC CC
+    std::map<uint32_t, uint32_t> tramp_indeks;  // slot_off → girdi indeksi
+    {
+        uint32_t idx = 0;
+        for (uint32_t slot_off : trambolin_slotlar) {  // set → deterministik
+            const size_t o = size_t(tramp_ham) + idx * TRAMP_GIRDI;
+            const uint64_t slot_va = taban + va_yeni + slot_off;
+            bool olur = false;
+            if (pe.x64) {
+                const int64_t disp = int64_t(slot_va) -
+                                     int64_t(taban + tramp_va +
+                                             idx * TRAMP_GIRDI + 6);
+                if (disp >= INT32_MIN && disp <= INT32_MAX) {
+                    f[o] = 0xFF;
+                    f[o + 1] = 0x25;
+                    const int32_t d32 = int32_t(disp);
+                    memcpy(f.data() + o + 2, &d32, 4);
+                    olur = true;
+                }
+            } else if (slot_va <= UINT32_MAX) {
+                f[o] = 0xFF;
+                f[o + 1] = 0x25;
+                const uint32_t s32 = uint32_t(slot_va);
+                memcpy(f.data() + o + 2, &s32, 4);
+                olur = true;
+            }
+            if (olur) {
+                f[o + 6] = 0xCC;
+                f[o + 7] = 0xCC;
+                tramp_indeks[slot_off] = idx;
+            }  // menzil dışı → girdi tramp_indeks'e girmez → kullanıcıları
+               // yama aşamasında dürüstçe atlanır
+            ++idx;
+        }
+    }
+    // ── 5) .text koçan yamaları (plan uygulanır — pencere dışına ASLA) ────
+    auto slot_va_of = [&](uint32_t slot_off) -> uint64_t {
+        return taban + va_yeni + slot_off;  // [1A] GERÇEK slot ofseti
     };
-    for (const auto& k : kocanlar) {
-        const uint64_t slot = slot_va(k.dll, k.api);
-        if (!slot) continue;
-        auto ham = pe.rva_ham(k.xfer_rva);
-        if (!ham || *ham >= f.size()) continue;
-        size_t o = *ham;
-        // talimat seçimi
-        uint32_t yama_uzunluk = 6;  // ff15/ff25 + disp32 (varsayılan)
-        if (k.resume_rva > k.xfer_rva)
-            yama_uzunluk = std::min<uint32_t>(k.resume_rva - k.xfer_rva, 16);
-        if (k.mov_mu) {
-            // 8B /r: mov r32, [VA] (x86) — x64 RIP-göreli
-            if (pe.x64) {
-                const int32_t disp = int32_t(int64_t(slot) -
-                                             int64_t(taban + k.xfer_rva + 7));
-                f[o] = 0x8B;
-                f[o + 1] = uint8_t(0x05 | ((k.kayit & 7) << 3));
-                memcpy(f.data() + o + 2, &disp, 4);
+    for (const auto& p : plan) {
+        auto ham = pe.rva_ham(p.xfer_rva);
+        if (!ham || size_t(*ham) + p.uzunluk > f.size()) {
+            atla("xfer RVA ham görüntüye eşlenmiyor");
+            continue;
+        }
+        const size_t o = *ham;
+        const uint64_t slot = slot_va_of(p.slot_off);
+        if (p.tur == YamaTur::Yerinde) {
+            if (p.mov_mu) {
+                if (pe.x64) {
+                    const uint32_t n = (p.kayit >= 8) ? 7u : 6u;
+                    const int64_t disp = int64_t(slot) -
+                                         int64_t(taban + p.xfer_rva + n);
+                    if (disp < INT32_MIN || disp > INT32_MAX) {
+                        atla("mov RIP-rel32 menzili");
+                        continue;
+                    }
+                    size_t q = o;
+                    // REX.R (0x44) hedef yazmacın REG alanını r8..r15'e
+                    // uzatır (REX.B=0x41 RM/tabandır — 8B /r'da hedef REG'dir)
+                    if (p.kayit >= 8) f[q++] = 0x44;
+                    f[q++] = 0x8B;
+                    f[q++] = uint8_t(0x05 | ((p.kayit & 7) << 3));
+                    const int32_t d32 = int32_t(disp);
+                    memcpy(f.data() + q, &d32, 4);
+                    for (size_t t = o + n; t < o + p.uzunluk; ++t) f[t] = 0x90;
+                } else if (p.uzunluk >= 6) {
+                    if (slot > UINT32_MAX) {
+                        atla("slot VA 32 bite sığmıyor (x86 mov)");
+                        continue;
+                    }
+                    f[o] = 0x8B;
+                    f[o + 1] = uint8_t(0x05 | ((p.kayit & 7) << 3));
+                    const uint32_t s32 = uint32_t(slot);
+                    memcpy(f.data() + o + 2, &s32, 4);
+                    for (size_t t = o + 6; t < o + p.uzunluk; ++t) f[t] = 0x90;
+                } else {
+                    // 5 baytlık pencere + EAX → A1 <abs32> (mov eax, [slot])
+                    if (slot > UINT32_MAX) {
+                        atla("slot VA 32 bite sığmıyor (x86 A1)");
+                        continue;
+                    }
+                    f[o] = 0xA1;
+                    const uint32_t s32 = uint32_t(slot);
+                    memcpy(f.data() + o + 1, &s32, 4);
+                }
             } else {
-                f[o] = 0x8B;
-                f[o + 1] = uint8_t(0x05 | ((k.kayit & 7) << 3));
-                uint32_t slot32 = uint32_t(slot);
-                memcpy(f.data() + o + 2, &slot32, 4);
+                const uint8_t op = p.jmp_mi ? 0x25 : 0x15;  // FF25/FF15
+                if (pe.x64) {
+                    const int64_t disp = int64_t(slot) -
+                                         int64_t(taban + p.xfer_rva + 6);
+                    if (disp < INT32_MIN || disp > INT32_MAX) {
+                        atla("FF15/FF25 RIP-rel32 menzili");
+                        continue;
+                    }
+                    f[o] = 0xFF;
+                    f[o + 1] = op;
+                    const int32_t d32 = int32_t(disp);
+                    memcpy(f.data() + o + 2, &d32, 4);
+                } else {
+                    if (slot > UINT32_MAX) {
+                        atla("slot VA 32 bite sığmıyor (x86 FF15/FF25)");
+                        continue;
+                    }
+                    f[o] = 0xFF;
+                    f[o + 1] = op;
+                    const uint32_t s32 = uint32_t(slot);
+                    memcpy(f.data() + o + 2, &s32, 4);
+                }
+                // pencere kalanı 90 dolgusu — call dönüşü (xfer+6) NOP'larla
+                // kanıtlı resume'ya (xfer+uzunluk) akar
+                for (size_t t = o + 6; t < o + p.uzunluk; ++t) f[t] = 0x90;
             }
-            for (uint32_t q = 6; q < yama_uzunluk; ++q) f[o + q] = 0x90;
-        } else {
-            const uint8_t op = k.jmp_mi ? 0x25 : 0x15;  // FF25 jmp / FF15 call
-            if (pe.x64) {
-                const int32_t disp = int32_t(int64_t(slot) -
-                                             int64_t(taban + k.xfer_rva + 6));
-                f[o] = 0xFF;
-                f[o + 1] = op;
-                memcpy(f.data() + o + 2, &disp, 4);
-            } else {
-                f[o] = 0xFF;
-                f[o + 1] = op;
-                uint32_t slot32 = uint32_t(slot);
-                memcpy(f.data() + o + 2, &slot32, 4);
+        } else {  // Trambolin — 5 baytlık pencere, E8 (call) / E9 (jmp)
+            auto ti = tramp_indeks.find(p.slot_off);
+            if (ti == tramp_indeks.end()) {
+                atla("trambolin girdisi üretilemedi (menzil)");
+                continue;
             }
-            for (uint32_t q = 6; q < yama_uzunluk; ++q) f[o + q] = 0x90;
+            const uint32_t tramp_rva = tramp_va + ti->second * TRAMP_GIRDI;
+            const int64_t rel = int64_t(tramp_rva) - int64_t(p.xfer_rva + 5);
+            if (rel < INT32_MIN || rel > INT32_MAX) {
+                atla("E8/E9 rel32 menzili (site→trambolin)");
+                continue;
+            }
+            f[o] = p.jmp_mi ? 0xE9 : 0xE8;
+            const int32_t r32 = int32_t(rel);
+            memcpy(f.data() + o + 1, &r32, 4);
+            // o+5 == kanıtlı pencere sonu == resume — SONRAKİ TALİMATA
+            // DOKUNULMAZ (eski kod burada 6. baytı yazıyordu)
+            ++sonuc.trambolin_kocan;
         }
         ++sonuc.yamanan_kocan;
     }
@@ -285,9 +529,27 @@ IatInsaaSonuc iat_insaa_ve_yama(const PE32& pe,
     sonuc.notlar.push_back(".iat bölümü: " + std::to_string(n_dll) +
                            " descriptor · " + std::to_string(toplam_api) +
                            " API yuvası · RVA " + std::to_string(va_yeni));
+    if (tramp_sayisi)
+        sonuc.notlar.push_back(
+            ".tramp trambolin bölümü: " + std::to_string(tramp_sayisi) +
+            " girdi (EXEC|READ) · RVA " + std::to_string(tramp_va) +
+            " · " + std::to_string(sonuc.trambolin_kocan) +
+            " koçan E8/E9→trambolin ile yamandı");
     sonuc.notlar.push_back("yamalı koçan: " + std::to_string(sonuc.yamanan_kocan) +
                            " / " + std::to_string(kocanlar.size()) +
                            " (yalnız ÇÖZÜLENLER — dürüst)");
+    if (sonuc.atlanan_kocan) {
+        std::string d = "atlanan koçan: " + std::to_string(sonuc.atlanan_kocan) +
+                        " (nedenler: ";
+        bool ilk = true;
+        for (const auto& [neden, adet] : atlama_nedenleri) {
+            if (!ilk) d += ", ";
+            ilk = false;
+            d += neden + "=" + std::to_string(adet);
+        }
+        d += ")";
+        sonuc.notlar.push_back(std::move(d));
+    }
     return sonuc;
 }
 

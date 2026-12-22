@@ -1134,12 +1134,15 @@ bool LivestepMotor::shim_bolgesinde(uint32_t va) const {
 }
 
 bool LivestepMotor::ldr_modul_tabani(const char* dll_adi,
-                                     uint32_t& taban) const {
+                                     uint64_t& taban) const {
     if (!impl_->ldr_kurulu || !impl_->uc) return false;
     if (impl_->x64) {
         // Tier-S x64: PEB+0x18 → Ldr · liste Ldr+0x10 · kayıtlar 0x70:
         // BaseDllName+0x58 (US64: Len(2) Max(2) pad(4) Buf(8)) ·
         // DllBase+0x30 (8B) · Flink +0x00 (8B)
+        // [Faz-A.5] DllBase 8 bayt OKUNUR ve uint64_t çıkışa KESİLMEDEN
+        // yazılır (eski kod uint32_t&'ye kesiyordu → 0x140000000 →
+        // 0x40000000 oluyordu)
         uint64_t ldr = 0;
         if (uc_mem_read(impl_->uc, Impl::PEB + 0x18, &ldr, 8) != UC_ERR_OK ||
             ldr == 0)
@@ -1166,7 +1169,7 @@ bool LivestepMotor::ldr_modul_tabani(const char* dll_adi,
                     uint64_t t = 0;
                     if (uc_mem_read(impl_->uc, k + 0x30, &t, 8) != UC_ERR_OK)
                         return false;
-                    taban = uint32_t(t);
+                    taban = t;  // [Faz-A.5] kesmesiz 64-bit aktarım
                     return true;
                 }
             }
@@ -1199,9 +1202,13 @@ bool LivestepMotor::ldr_modul_tabani(const char* dll_adi,
                 if (!ch) break;
                 ad += char(tolower(uint8_t(ch)));
             }
-            if (ad == dll_adi)
-                return uc_mem_read(impl_->uc, k + 0x18, &taban, 4) ==
-                       UC_ERR_OK;
+            if (ad == dll_adi) {
+                uint32_t t32 = 0;
+                if (uc_mem_read(impl_->uc, k + 0x18, &t32, 4) != UC_ERR_OK)
+                    return false;
+                taban = t32;  // x86 DllBase 4 bayt — genişleterek aktar
+                return true;
+            }
         }
         uint32_t sonraki = 0;
         if (uc_mem_read(impl_->uc, k, &sonraki, 4) != UC_ERR_OK) break;
@@ -1277,9 +1284,9 @@ void LivestepMotor::shim_cagrisi(uint32_t adres) {
                         break;
                     if (ch >= 32) isim += char(tolower(ch));
                 }
-                uint32_t taban32 = 0;
-                if (ldr_modul_tabani(isim.c_str(), taban32))
-                    sonuc = taban32;
+                uint64_t taban64 = 0;  // [Faz-A.5] kesmesiz 64-bit taban
+                if (ldr_modul_tabani(isim.c_str(), taban64))
+                    sonuc = taban64;
                 else if (isim.find("user32") != std::string::npos)
                     sonuc = 0x7CA00000;  // bilinmeyen modül → sahte taban
             }
@@ -1673,7 +1680,7 @@ void LivestepMotor::iat_bagla(const PE32&) {}
 bool LivestepMotor::bellek_oku(uint64_t, void*, size_t) const { return false; }
 int LivestepMotor::iat_bagli_sayisi() const { return 0; }
 bool LivestepMotor::shim_bolgesinde(uint32_t) const { return false; }
-bool LivestepMotor::ldr_modul_tabani(const char*, uint32_t&) const {
+bool LivestepMotor::ldr_modul_tabani(const char*, uint64_t&) const {
     return false;
 }
 

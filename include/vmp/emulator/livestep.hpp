@@ -129,8 +129,11 @@ public:
     bool bellek_oku(uint64_t va, void* cikti, size_t boyut) const;
     int iat_bagli_sayisi() const;
     bool shim_bolgesinde(uint32_t va) const;
-    /// Ldr üçlü listesinde DLL adı ara → DllBase döner (x86 layout).
-    bool ldr_modul_tabani(const char* dll_adi, uint32_t& taban) const;
+    /// Ldr üçlü listesinde DLL adı ara → DllBase döner. [Faz-A.5] çıkış
+    /// parametresi uint64_t: x64'te 4 GB ÜZERİ modül tabanları (gerçek
+    /// Windows'ta 0x7FF... hep böyledir) KESİLMEDEN korunur; x86 değerleri
+    /// genişleterek aynı kalır.
+    bool ldr_modul_tabani(const char* dll_adi, uint64_t& taban) const;
 };
 
 /// Unicorn bağlı mı?

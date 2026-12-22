@@ -167,6 +167,7 @@ void test_a2_iat_slot_coklu_dll() {
     for (int i = 0; i < 6; ++i) {
         vmp::CozulmusKocan k;
         k.xfer_rva = 0x1000 + uint32_t(i) * 6;
+        k.uzunluk = 6;  // [Faz-A.5] FF15/FF25 aktarımı 6 bayt (fixture'ta öyle)
         k.dll = (i < 3) ? dll1 : dll2;
         k.api = (i < 3) ? apiler1[i] : apiler2[i - 3];
         k.jmp_mi = (i % 2 == 0);

@@ -485,6 +485,7 @@ BoruSonuc boru_hatti(const std::string& girdi_yolu, const Asamalar& asamalar,
                             CozulmusKocan kc;
                             kc.xfer_rva = st.xfer_rva;
                             kc.resume_rva = st.resume_rva;
+                            kc.uzunluk = st.uzunluk;  // [Faz-A.5] kanıtlı pencere
                             kc.jmp_mi = (st.sinif == StubSinif::KVmJmp);
                             kc.mov_mu = (st.sinif == StubSinif::KVmMov);
                             kc.dll = it->second.substr(0, unlu);

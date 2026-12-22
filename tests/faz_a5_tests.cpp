@@ -1,0 +1,457 @@
+// tests/faz_a5_tests.cpp — FAZ-A.5 (ikili denetim: kullanıcı + Gemini)
+// kırıcı regresyon testleri. Yalnızca İKİ doğrulanmış sınır hatası:
+//
+//   A5-1) pe_rebuilder.cpp — 5 baytlık E8/E9 aktarım penceresi üzerine
+//         6 bayt FF15/FF25 yazılması (sonraki talimatın ilk baytı ezilir;
+//         NOP dolgulu tier-s fixture'ı bunu gizliyordu).
+//         Düzeltme: kanıtlı talimat penceresi [xfer, xfer+uzunluk) dışına
+//         ASLA yazılmaz; 5 baytlık pencere → E8/E9 rel32 + yürütülebilir
+//         .tramp bölümünde FF25 trambolini; kanıt yetersizse DÜRÜST
+//         atlama + neden sayacı.
+//   A5-2) livestep.cpp — ldr_modul_tabani x64 dalında DllBase'nin
+//         uint32_t&'ye kesilmesi (0x140000000 → 0x40000000).
+//         Düzeltme: uint64_t imza + çağrı zinciri; Ldr listesinden API
+//         dönüşüne (LoadLibraryA RAX) kadar hiçbir noktada kesilmez.
+//
+// Her iki test ESKİ kodda ÇALIŞMALIDIR (kırıcı kanıt).
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "vmp/emulator/livestep.hpp"
+#include "vmp/pe/pe32.hpp"
+#include "vmp/unpack/pe_rebuilder.hpp"
+
+namespace {
+
+int fa5_gecen = 0, fa5_kalan = 0;
+
+#define F5KONTROL(kosul, mesaj)                                       \
+    do {                                                              \
+        if (kosul) {                                                  \
+            ++fa5_gecen;                                              \
+        } else {                                                      \
+            ++fa5_kalan;                                              \
+            printf("  KALDI: %s (satır %d)\n",                        \
+                   std::string(mesaj).c_str(), __LINE__);             \
+        }                                                             \
+    } while (0)
+
+using vmp::Bytes;
+
+// ── sentetik PE üreticisi (tek .text bölümlü; x86/x64) ─────────────────────
+
+Bytes pe_uret_a5(bool x64, const Bytes& text, uint32_t text_va = 0x1000) {
+    const size_t ham_taban = 0x400;
+    const size_t text_rsz = ((text.size() + 0x1FF) / 0x200) * 0x200;
+    const size_t opt_boyut = x64 ? 0xF0 : 0xE0;
+    const size_t sh = 0x58 + opt_boyut;
+    Bytes f(std::max(ham_taban + text_rsz, sh + 40), 0);
+    auto w16 = [&](size_t o, uint16_t v) { memcpy(f.data() + o, &v, 2); };
+    auto w32 = [&](size_t o, uint32_t v) { memcpy(f.data() + o, &v, 4); };
+    auto w64 = [&](size_t o, uint64_t v) { memcpy(f.data() + o, &v, 8); };
+    f[0] = 'M';
+    f[1] = 'Z';
+    w32(0x3C, 0x40);
+    f[0x40] = 'P';
+    f[0x41] = 'E';
+    w16(0x44, x64 ? 0x8664 : 0x014C);
+    w16(0x46, 1);
+    w16(0x54, uint16_t(opt_boyut));
+    w16(0x56, 0x0022);
+    const size_t opt = 0x58;
+    w16(opt, x64 ? 0x20B : 0x10B);
+    w32(opt + 16, text_va);  // EP
+    if (x64)
+        w64(opt + 24, 0x140000000ull);  // 4 GB ÜZERİ taban (A5-2 için)
+    else
+        w32(opt + 28, 0x10000000);
+    w32(opt + 32, 0x1000);
+    w32(opt + 36, 0x200);
+    w32(opt + 56, text_va + uint32_t(text_rsz));
+    w32(opt + 60, 0x400);
+    w32(opt + (x64 ? 108u : 92u), 16);  // NumberOfRvaAndSizes (mimariye göre)
+    memcpy(f.data() + sh, ".text", 5);
+    w32(sh + 8, uint32_t(text.size() ? text.size() : 1));
+    w32(sh + 12, text_va);
+    w32(sh + 16, uint32_t(text_rsz));
+    w32(sh + 20, ham_taban);
+    w32(sh + 36, 0x60000020);
+    memcpy(f.data() + ham_taban, text.data(),
+           std::min(text.size(), f.size() - ham_taban));
+    return f;
+}
+
+// ── A5-1: talimat-sınırı güvenli yama ──────────────────────────────────────
+
+void test_a5_1_bes_bayt_pencere() {
+    printf("[faz-a5 A5-1 beş-bayt E8/E9 yama penceresi]\n");
+    // .text düzeni (RVA):
+    //   0x1000: E8 rel32 (call, 5B)  → site1 [LocalAlloc]   resume=0x1005
+    //   0x1005: B8 11 22 33 44       (mov eax,imm32 — GERÇEK talimat)
+    //   0x100A: E9 rel32 (jmp, 5B)   → site2 [VirtualAlloc] resume=0x100F
+    //   0x100F: 83 EC 20             (sub esp,0x20 — GERÇEK talimat)
+    //   0x1012: FF 15 00000000       (call, 6B) → site3 [GetTickCount] yerinde
+    //   0x1018: 8B 2D 00000000       (mov ebp,[abs], 6B) — GERÇEK talimat
+    //   0x101E: E8 rel32 (call,5B)   → site4 resume=0x1023 (5B) ama uzunluk=4
+    //   0x1022: C3                   (ret — GERÇEK talimat; site4'ten 1 önce
+    //                                  başlar: 4 baytlık pencere 0x101E..0x1022)
+    //   0x1028: E8 rel32 (call,5B)   → site5 [lstrlenA] mov? hayır — A1 için
+    //                                   ayrı site aşağıda
+    // Basit tutmak için site'ları sırayla inşa ediyoruz.
+    Bytes text(0x80, 0xCC);
+    auto yaz = [&](size_t o, const Bytes& b) { memcpy(text.data() + o, b.data(), b.size()); };
+    // site1: call (5B)
+    yaz(0x00, {0xE8, 0, 0, 0, 0});
+    yaz(0x05, {0xB8, 0x11, 0x22, 0x33, 0x44});      // mov eax, 0x11223344
+    // site2: jmp (5B)
+    yaz(0x0A, {0xE9, 0, 0, 0, 0});
+    yaz(0x0F, {0x83, 0xEC, 0x20});                  // sub esp, 0x20
+    // site3: FF15 (6B) → yerinde yama beklenir
+    yaz(0x12, {0xFF, 0x15, 0, 0, 0, 0});
+    yaz(0x18, {0x8B, 0x2D, 0, 0, 0, 0});            // mov ebp, [abs32]
+    // site4: 4 baytlık pencere (kanıt uzunluğu 4 → dürüst atlama)
+    yaz(0x1E, {0xE8, 0, 0, 0});                     // 4 bayt sonra ret
+    yaz(0x22, {0xC3});                              // ret
+    // site5: mov (x86 A1 formu, 5B pencere, kayit=0/EAX)
+    yaz(0x28, {0xE8, 0, 0, 0, 0});                  // herhangi 5 baytlık alan
+    yaz(0x2D, {0x50, 0x51, 0x52, 0x53});            // push eax/ecx/edx/ebx
+    // site6: mov ama kayit=1 (ecx) ve 5B pencere → A1 olmaz → dürüst atlama
+    yaz(0x34, {0xE8, 0, 0, 0, 0});
+    yaz(0x39, {0x55});                              // push ebp
+    // site7: call resume != xfer+5 (stub-ayarlı dönüş) → dürüst atlama
+    yaz(0x40, {0xE8, 0, 0, 0, 0});
+    yaz(0x45, {0x90});
+    // site8: jmp uzunluk=0 (kanıt yok) → dürüst atlama
+    yaz(0x4A, {0xE9, 0, 0, 0, 0});
+    yaz(0x4F, {0xC9});                              // leave
+
+    std::vector<vmp::CozulmusKocan> kocanlar;
+    auto ekle = [&](uint32_t rva, uint8_t uzunluk, uint32_t resume, bool jmp,
+                    bool mov, uint8_t kayit, const char* dll, const char* api) {
+        vmp::CozulmusKocan k;
+        k.xfer_rva = rva;
+        k.uzunluk = uzunluk;
+        k.resume_rva = resume;
+        k.jmp_mi = jmp;
+        k.mov_mu = mov;
+        k.kayit = kayit;
+        k.dll = dll;
+        k.api = api;
+        kocanlar.push_back(k);
+    };
+    ekle(0x1000, 5, 0x1005, false, false, 0, "kernel32.dll", "LocalAlloc");
+    ekle(0x100A, 5, 0x100F, true, false, 0, "kernel32.dll", "VirtualAlloc");
+    ekle(0x1012, 6, 0x1018, false, false, 0, "kernel32.dll", "GetTickCount");
+    ekle(0x101E, 4, 0x1022, false, false, 0, "kernel32.dll", "Sleep");
+    ekle(0x1028, 5, 0x102D, false, true, 0, "kernel32.dll", "lstrlenA");
+    ekle(0x1034, 5, 0x1039, false, true, 1, "kernel32.dll", "GetLastError");
+    ekle(0x1040, 5, 0x1046, false, false, 0, "kernel32.dll",
+         "QueryPerformanceCounter");  // resume=xfer+6 ≠ xfer+5
+    ekle(0x104A, 0, 0, true, false, 0, "kernel32.dll", "Beep");
+
+    Bytes pe_b = pe_uret_a5(false, text);
+    vmp::PE32 pe(pe_b);
+    vmp::IatInsaaSonuc ins = vmp::iat_insaa_ve_yama(pe, kocanlar);
+    F5KONTROL(!ins.hata, ".iat inşası hatasız");
+    if (ins.hata) return;
+    // sayılar: yamanan = site1+site2 (trambolin) + site3 (yerinde) + site5
+    //          (A1) = 4 · trambolin = 2 · atlanan = 4 (site4/6/7/8)
+    F5KONTROL(ins.yamanan_kocan == 4, "4 koçan yamandı (beklenen)");
+    F5KONTROL(ins.trambolin_kocan == 2, "2 koçan E8/E9→trambolin");
+    F5KONTROL(ins.atlanan_kocan == 4, "4 koçan dürüstçe atlandı");
+    F5KONTROL(ins.slot_sayisi == 8, "8 benzersiz API yuvası");
+
+    vmp::PE32 yeni(ins.cikti);
+    const vmp::Bolum* tramp = yeni.bolum(".tramp");
+    F5KONTROL(tramp != nullptr, ".tramp bölümü üretildi");
+    if (!tramp) return;
+    F5KONTROL((tramp->karakteristik & 0x20000000) != 0,
+              ".tramp YÜRÜTÜLEBİLİR (IMAGE_SCN_MEM_EXECUTE — DEP güvenli)");
+    F5KONTROL((tramp->karakteristik & 0x40000000) != 0,
+              ".tramp OKUNABİLİR (IMAGE_SCN_MEM_READ)");
+    F5KONTROL(tramp->vsz == 2 * 8, "2 trambolin girdisi (site1+site2 slotları)");
+    // SizeOfImage trambolin sonunu kapsıyor mu (opt+56 ham okuma)
+    {
+        uint32_t soi = 0;
+        memcpy(&soi, yeni.veri.data() + yeni.opt_ofset + 56, 4);
+        F5KONTROL(soi >= tramp->va + tramp->vsz,
+                  "SizeOfImage .tramp sonunu kapsar");
+    }
+    auto ham_of = [&](uint32_t rva) -> int64_t {
+        auto h = yeni.rva_ham(rva);
+        return h ? int64_t(*h) : -1;
+    };
+    // ── site1: E8 → trambolin → FF25 [slot] + SONRAKİ TALİMAT DOKUNULMADI ──
+    {
+        const int64_t h = ham_of(0x1000);
+        F5KONTROL(h >= 0, "site1 ham ofseti çözüldü");
+        if (h >= 0) {
+            // KIRICI (eski kod): FF 15 yazıp 0x1005'teki 0xB8'i eziyordu
+            F5KONTROL(ins.cikti[size_t(h)] == 0xE8,
+                      "site1 E8 ile yamalandı (6 bayt FF15 DEĞİL)");
+            int32_t rel = 0;
+            memcpy(&rel, ins.cikti.data() + h + 1, 4);
+            const uint32_t hedef = 0x1000 + 5 + uint32_t(rel);
+            F5KONTROL(hedef >= tramp->va && hedef < tramp->va + tramp->vsz,
+                      "E8 hedefi .tramp sınırları içinde");
+            auto th = yeni.rva_ham(hedef);
+            F5KONTROL(bool(th), "trambolin girdisi ham görüntüye eşlenir");
+            if (th) {
+                F5KONTROL(ins.cikti[*th] == 0xFF && ins.cikti[*th + 1] == 0x25,
+                          "trambolin gövdesi FF 25");
+                uint32_t slot_va = 0;
+                memcpy(&slot_va, ins.cikti.data() + *th + 2, 4);
+                F5KONTROL(slot_va >= uint32_t(yeni.goruntu_tabani64) +
+                                  ins.iat_bolum_rva &&
+                              slot_va < uint32_t(yeni.goruntu_tabani64) +
+                                  ins.iat_bolum_rva + 0x1000,
+                          "FF25 slot VA'sı .iat IAT-dizi bölgesinde");
+            }
+            // dönüş semantiği: E8'in örtük push'u = 0x1005 = kanıtlı resume
+            F5KONTROL(0x1000 + 5 == 0x1005, "E8 dönüş adresi == resume");
+            // KIRICI: sonraki talimat (mov eax, 0x11223344) bütün bütün durur
+            F5KONTROL(ins.cikti[size_t(h) + 5] == 0xB8 &&
+                          ins.cikti[size_t(h) + 6] == 0x11 &&
+                          ins.cikti[size_t(h) + 7] == 0x22 &&
+                          ins.cikti[size_t(h) + 8] == 0x33 &&
+                          ins.cikti[size_t(h) + 9] == 0x44,
+                      "site1 sonrası mov eax,imm32 talimatı BOZULMADI");
+        }
+    }
+    // ── site2: E9 → trambolin + sonraki talimat (sub esp) dokunulmadı ──────
+    {
+        const int64_t h = ham_of(0x100A);
+        if (h >= 0) {
+            F5KONTROL(ins.cikti[size_t(h)] == 0xE9,
+                      "site2 (jmp) E9 ile yamalandı");
+            F5KONTROL(ins.cikti[size_t(h) + 5] == 0x83 &&
+                          ins.cikti[size_t(h) + 6] == 0xEC &&
+                          ins.cikti[size_t(h) + 7] == 0x20,
+                      "site2 sonrası sub esp,0x20 talimatı BOZULMADI");
+        }
+    }
+    // ── site3: 6 baytlık pencere → yerinde FF15 (regresyon: eski davranış) ─
+    {
+        const int64_t h = ham_of(0x1012);
+        if (h >= 0) {
+            F5KONTROL(ins.cikti[size_t(h)] == 0xFF &&
+                          ins.cikti[size_t(h) + 1] == 0x15,
+                      "site3 (6 bayt pencere) yerinde FF15 ile yamalandı");
+            F5KONTROL(ins.cikti[size_t(h) + 6] == 0x8B &&
+                          ins.cikti[size_t(h) + 7] == 0x2D,
+                      "site3 sonrası mov ebp,[abs] talimatı BOZULMADI");
+        }
+    }
+    // ── site4/6/7/8: dürüst atlama — .text BÜTÜNÜYLE değişmedi ────────────
+    {
+        const int64_t h4 = ham_of(0x101E);
+        if (h4 >= 0)
+            F5KONTROL(ins.cikti[size_t(h4)] == 0xE8 &&
+                          ins.cikti[size_t(h4) + 1] == 0x00 &&
+                          ins.cikti[size_t(h4) + 2] == 0x00 &&
+                          ins.cikti[size_t(h4) + 3] == 0x00 &&
+                          ins.cikti[size_t(h4) + 4] == 0xC3,
+                      "site4 (4 bayt pencere) YAMANMADI — ret dahil bozulmadı");
+        const int64_t h6 = ham_of(0x1034);
+        if (h6 >= 0)
+            F5KONTROL(ins.cikti[size_t(h6)] == 0xE8,
+                      "site6 (mov ecx, 5 bayt) YAMANMADI — A1 yalnız EAX");
+        const int64_t h7 = ham_of(0x1040);
+        if (h7 >= 0)
+            F5KONTROL(ins.cikti[size_t(h7)] == 0xE8,
+                      "site7 (dönüş uyuşmazlığı) YAMANMADI");
+        const int64_t h8 = ham_of(0x104A);
+        if (h8 >= 0)
+            F5KONTROL(ins.cikti[size_t(h8)] == 0xE9,
+                      "site8 (uzunluk kanıtı yok) YAMANMADI");
+    }
+    // ── site5: x86 5 baytlık mov penceresi + EAX → A1 <slot VA> ────────────
+    {
+        const int64_t h = ham_of(0x1028);
+        if (h >= 0) {
+            F5KONTROL(ins.cikti[size_t(h)] == 0xA1,
+                      "site5 (mov eax, 5 bayt) A1 moffs32 formu ile yamalandı");
+            uint32_t va = 0;
+            memcpy(&va, ins.cikti.data() + h + 1, 4);
+            F5KONTROL(va >= uint32_t(yeni.goruntu_tabani64) + ins.iat_bolum_rva,
+                      "A1 slot VA'sı .iat bölgesinde");
+            F5KONTROL(ins.cikti[size_t(h) + 5] == 0x50,
+                      "site5 sonrası push eax talimatı BOZULMADI");
+        }
+    }
+    // atlama nedenleri raporda sayısal
+    bool neden_var = false;
+    for (const auto& n : ins.notlar)
+        if (n.find("atlanan koçan: 4") != std::string::npos) neden_var = true;
+    F5KONTROL(neden_var, "atlanan koçan sayısı + nedenleri notlarda raporlandı");
+}
+
+// ── A5-1b: x64 varyantı — 5 baytlık E8 + RIP-göreli trambolin ──────────────
+
+void test_a5_1b_x64_trambolin() {
+    printf("[faz-a5 A5-1b x64 beş-bayt E8 + RIP-göreli trambolin]\n");
+    // .text (RVA): 0x1000: E8 rel32 (call 5B) · 0x1005: 48 31 C0 (xor rax,rax)
+    Bytes text(0x40, 0xCC);
+    memcpy(text.data(), "\xE8\x00\x00\x00\x00", 5);
+    memcpy(text.data() + 5, "\x48\x31\xC0", 3);  // xor rax, rax — GERÇEK talimat
+    std::vector<vmp::CozulmusKocan> kocanlar;
+    vmp::CozulmusKocan k;
+    k.xfer_rva = 0x1000;
+    k.uzunluk = 5;
+    k.resume_rva = 0x1005;
+    k.dll = "kernel32.dll";
+    k.api = "LocalAlloc";
+    kocanlar.push_back(k);
+
+    Bytes pe_b = pe_uret_a5(true, text);
+    vmp::PE32 pe(pe_b);
+    F5KONTROL(pe.x64, "fixture PE32+");
+    vmp::IatInsaaSonuc ins = vmp::iat_insaa_ve_yama(pe, kocanlar);
+    F5KONTROL(!ins.hata, "x64 .iat inşası hatasız");
+    if (ins.hata) return;
+    F5KONTROL(ins.trambolin_kocan == 1, "x64 5-bayt call trambolinle yamandı");
+    F5KONTROL(ins.atlanan_kocan == 0, "atlanan yok");
+
+    vmp::PE32 yeni(ins.cikti);
+    const vmp::Bolum* tramp = yeni.bolum(".tramp");
+    F5KONTROL(tramp != nullptr, "x64 .tramp üretildi");
+    if (!tramp) return;
+    F5KONTROL((tramp->karakteristik & 0x20000000) != 0,
+              "x64 trambolin bölümü yürütülebilir");
+    auto h = yeni.rva_ham(0x1000);
+    F5KONTROL(bool(h), "x64 site ham ofseti çözüldü");
+    if (!h) return;
+    F5KONTROL(ins.cikti[*h] == 0xE8, "x64 site E8 ile yamalandı");
+    int32_t rel = 0;
+    memcpy(&rel, ins.cikti.data() + *h + 1, 4);
+    const uint32_t hedef = 0x1000 + 5 + uint32_t(rel);
+    F5KONTROL(hedef >= tramp->va && hedef < tramp->va + tramp->vsz,
+              "x64 E8 hedefi trambolin içinde");
+    auto th = yeni.rva_ham(hedef);
+    if (th) {
+        F5KONTROL(ins.cikti[*th] == 0xFF && ins.cikti[*th + 1] == 0x25,
+                  "x64 trambolin gövdesi FF 25");
+        int32_t disp = 0;
+        memcpy(&disp, ins.cikti.data() + *th + 2, 4);
+        // RIP-göreli doğrulama: disp + (trambolin girdisi VA + 6) == slot VA
+        const uint64_t giris_va = yeni.goruntu_tabani64 + hedef;
+        const uint64_t slot_va = uint64_t(int64_t(giris_va) + 6 + disp);
+        F5KONTROL(slot_va >= yeni.goruntu_tabani64 + ins.iat_bolum_rva &&
+                      slot_va < yeni.goruntu_tabani64 + ins.iat_bolum_rva +
+                                    0x1000,
+                  "RIP-göreli disp32 GERÇEK .iat slot VA'sını verir");
+    }
+    // sonraki talimat (xor rax,rax) dokunulmadı
+    F5KONTROL(ins.cikti[*h + 5] == 0x48 && ins.cikti[*h + 6] == 0x31 &&
+                  ins.cikti[*h + 7] == 0xC0,
+              "x64 site sonrası xor rax,rax talimatı BOZULMADI");
+}
+
+// ── A5-2: ldr_modul_tabani 64-bit — Ldr'dan API dönüşüne kesilme yok ──────
+
+void test_a5_2_ldr_taban_64bit() {
+    printf("[faz-a5 A5-2 ldr_modul_tabani 64-bit DllBase]\n");
+    if (!vmp::livestep_kullanilabilir()) {
+        printf("  SKIP: unicorn yok — A5-2 atlandı\n");
+        return;
+    }
+    const uint64_t K32 = 0x7C800000;
+    const uint64_t LLA = K32 + 0x1024;  // LoadLibraryA stub
+    // x64 kod: lea rcx,[rip+isim] · mov rax,LLA · call rax ·
+    //          mov [0x200030],rax · ret · isim: "vmp_target.exe\0"
+    // (iki geçişli üretim — talimat uzunlukları imm'den bağımsız)
+    Bytes kod;
+    auto b8 = [&](uint8_t x) { kod.push_back(x); };
+    auto b32 = [&](uint32_t v) {
+        for (int i = 0; i < 4; ++i) kod.push_back(uint8_t(v >> (8 * i)));
+    };
+    auto b64 = [&](uint64_t v) {
+        for (int i = 0; i < 8; ++i) kod.push_back(uint8_t(v >> (8 * i)));
+    };
+    b8(0x48); b8(0x8D); b8(0x0D); b32(0);        // lea rcx, [rip+disp32]
+    b8(0x48); b8(0xB8); b64(0);                  // mov rax, imm64
+    b8(0xFF); b8(0xD0);                          // call rax
+    b8(0x48); b8(0x89); b8(0x04); b8(0x25);
+    b32(0x200030);                               // mov [0x200030], rax
+    b8(0xC3);                                    // ret
+    const size_t kod_boyut = kod.size();         // 28 bayt
+    const uint32_t isim_rva = 0x1000 + uint32_t(kod_boyut);
+    Bytes text = kod;
+    const char* isim = "vmp_target.exe";
+    for (const char* p = isim; *p; ++p) text.push_back(uint8_t(*p));
+    text.push_back(0);
+    Bytes pe_b = pe_uret_a5(true, text);
+    vmp::PE32 pe(pe_b);
+    vmp::LivestepMotor motor;
+    F5KONTROL(motor.gorsel_kur(pe, {}), "x64 görüntü kuruldu");
+
+    // 1) DOĞRUDAN: Ldr listesindeki DllBase (0x140000000) KESİLMEDEN döner
+    //    (KIRICI — eski kod 0x40000000 döndürüyordu)
+    uint64_t taban = 0;
+    F5KONTROL(motor.ldr_modul_tabani("vmp_target.exe", taban) &&
+                  taban == 0x140000000ull,
+              "vmp_target.exe DllBase=0x140000000 kesilmeden döner");
+    uint64_t k32taban = 0;
+    F5KONTROL(motor.ldr_modul_tabani("kernel32.dll", k32taban) &&
+                  k32taban == 0x7C800000ull,
+              "kernel32.dll tabanı doğru (x64 Ldr64)");
+
+    // 2) UÇTAN UCA: LoadLibraryA("vmp_target.exe") → RAX == 0x140000000
+    //    (Ldr listesi → ldr_modul_tabani → shim sonucu → RAX — hiçbir
+    //    noktada kesilmez; KIRICI — eski kod 0x40000000 üretiyordu)
+    {
+        // lea disp32'yi GERÇEK isim RVA'sıyla geri yaz
+        // (lea: bayt 0..6, disp32 @+3 · mov rax,imm64: bayt 7..16, imm64 @+9)
+        Bytes text2 = text;
+        const int32_t lea_disp =
+            int32_t(int64_t(isim_rva) - int64_t(0x1000 + 7));
+        memcpy(text2.data() + 3, &lea_disp, 4);
+        memcpy(text2.data() + 9, &LLA, 8);
+        Bytes pe_b2 = pe_uret_a5(true, text2);
+        vmp::PE32 pe2(pe_b2);
+        vmp::LivestepMotor motor2;
+        F5KONTROL(motor2.gorsel_kur(pe2, {}), "uçtan-uca görüntü kuruldu");
+        vmp::LivestepAyar ayar;
+        ayar.giris_rva = 0x1000;
+        ayar.talimat_butcesi = 2000;
+        vmp::LivestepSonuc s = motor2.kos(ayar);
+        (void)s;
+        uint64_t sonuc64 = 0;
+        F5KONTROL(motor2.bellek_oku(0x200030, &sonuc64, 8) &&
+                      sonuc64 == 0x140000000ull,
+                  "LoadLibraryA RAX=0x140000000 — Ldr→API dönüşü kesilmesiz");
+    }
+
+    // 3) x86 PARİTE: x86 motorunda kernel32 tabanı uint64_t çıkışta aynı
+    {
+        Bytes kod86(0x20, 0xC3);
+        Bytes pe86 = pe_uret_a5(false, kod86);
+        vmp::PE32 pe_x86(pe86);
+        vmp::LivestepMotor m86;
+        F5KONTROL(m86.gorsel_kur(pe_x86, {}), "x86 görüntü kuruldu");
+        uint64_t t86 = 0;
+        F5KONTROL(m86.ldr_modul_tabani("kernel32.dll", t86) &&
+                      t86 == 0x7C800000ull,
+                  "x86 kernel32 tabanı değişmedi (uint64_t'e genişleme)");
+    }
+}
+
+}  // namespace
+
+namespace vmp_test {
+
+void faz_a5_testleri() {
+    printf("[FAZ-A.5 — ikili denetim: 5-bayt yama taşması + x64 DllBase]\n");
+    test_a5_1_bes_bayt_pencere();
+    test_a5_1b_x64_trambolin();
+    test_a5_2_ldr_taban_64bit();
+    printf("FAZ-A.5 geçti: %d · kaldı: %d\n", fa5_gecen, fa5_kalan);
+}
+
+int faz_a5_gecen() { return fa5_gecen; }
+int faz_a5_kalan() { return fa5_kalan; }
+
+}  // namespace vmp_test

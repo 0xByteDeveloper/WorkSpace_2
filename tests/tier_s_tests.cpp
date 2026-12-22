@@ -547,6 +547,15 @@ static void test_s4_zincir() {
         memcpy(jmp + 1, &rel, 4);
         memcpy(text.data() + 0x30, jmp, 5);
     }
+    // [Faz-A.5] koçan sonrası GERÇEK talimatlar (NOP dolgusu DEĞİL — eski
+    // 6-bayt taşması 0x90 dolgusunda görünmezdi; gerçek talimat ilk baytı
+    // ezilirse test KIRILIR)
+    // 0x1016: mov eax, 0x11223344 (koçan 1'in hemen sonrası — resume)
+    text[0x16] = 0xB8;
+    text[0x17] = 0x44; text[0x18] = 0x33; text[0x19] = 0x22; text[0x1A] = 0x11;
+    // 0x1035: mov ecx, 0x55667788 (koçan 2'nin hemen sonrası)
+    text[0x35] = 0xB9;
+    text[0x36] = 0x88; text[0x37] = 0x77; text[0x38] = 0x66; text[0x39] = 0x55;
     // ölü-veri bölgesi: içinde e8 baytı VAR ama talimat değil (operand içi)
     // 0x50: mov eax, imm32 (içinde e8 geçer) → doğrusal tarama bulur ama
     // talimat sınırında DEĞİL (CFG reddetmeli; doğrusal FP kaydı taşır)
@@ -635,13 +644,15 @@ static void test_s4_zincir() {
     {
         CozulmusKocan k1;
         k1.xfer_rva = 0x1011;
-        k1.resume_rva = 0x1016;   // call 5 bayt (push'tan sonra)
+        k1.uzunluk = 5;          // [Faz-A.5] kanıtlı E8 uzunluğu
+        k1.resume_rva = 0x1016;  // call 5 bayt (push'tan sonra)
         k1.jmp_mi = false;
         k1.dll = "kernel32.dll";
         k1.api = "LocalAlloc";
         cozulen.push_back(k1);
         CozulmusKocan k2;
         k2.xfer_rva = 0x1030;
+        k2.uzunluk = 5;          // [Faz-A.5] kanıtlı E9 uzunluğu
         k2.resume_rva = 0x1035;
         k2.jmp_mi = true;
         k2.dll = "kernel32.dll";
@@ -653,12 +664,23 @@ static void test_s4_zincir() {
     if (!ins.hata) {
         SKONTROL(ins.slot_sayisi == 2, "2 API yuvası");
         SKONTROL(ins.yamanan_kocan == 2, "2 koçan yamalandı");
+        SKONTROL(ins.trambolin_kocan == 2,
+                 "iki 5-bayt koçan da E8/E9→trambolin ile yamandı");
+        SKONTROL(ins.atlanan_kocan == 0, "atlanan koçan yok");
         // çıktı PE olarak yeniden çözülür
         try {
             PE32 yeni(ins.cikti);
-            SKONTROL(yeni.bolumler.size() == 3, "yeni PE 3 bölümlü (.iat eklendi)");
+            SKONTROL(yeni.bolumler.size() == 4,
+                     "yeni PE 4 bölümlü (.iat + .tramp eklendi)");
             const Bolum* iat = yeni.bolum(".iat");
             SKONTROL(iat != nullptr, ".iat bölümü mevcut");
+            const Bolum* tramp = yeni.bolum(".tramp");
+            SKONTROL(tramp != nullptr, ".tramp bölümü mevcut");
+            if (tramp) {
+                SKONTROL((tramp->karakteristik & 0x20000000) != 0,
+                         ".tramp YÜRÜTÜLEBİLİR (IMAGE_SCN_MEM_EXECUTE)");
+                SKONTROL(tramp->vsz == 16, "2 trambolin girdisi (2×8 bayt)");
+            }
             if (iat) {
                 SKONTROL(iat->rsz > 0 && iat->ham > 0, ".iat bölümü içerikli");
                 // descriptor dizisi: 2 DLL? — tek dll (kernel32) → 1+1 kayıt
@@ -681,20 +703,45 @@ static void test_s4_zincir() {
                     }
                 }
             }
-            // yamalı koçanlar: FF15 / FF25
+            // [Faz-A.5] KIRICI: 5 baytlık koçan → E8/E9 rel32 → trambolin.
+            // Eski kod burada 6 bayt FF15/FF25 yazıyordu → 0x1016/0x1035'teki
+            // GERÇEK talimatın ilk baytı eziliyordu.
             auto h1 = yeni.rva_ham(0x1011);
             if (h1) {
-                SKONTROL(ins.cikti[*h1] == 0xFF && ins.cikti[*h1 + 1] == 0x15,
-                         "call koçanı FF15 [VA] ile yamalandı");
-                uint32_t slot_va;
-                memcpy(&slot_va, ins.cikti.data() + *h1 + 2, 4);
-                SKONTROL(slot_va >= yeni.goruntu_tabani + ins.iat_bolum_rva,
-                         "FF15 slot VA'sı .iat bölgesinde");
+                SKONTROL(ins.cikti[*h1] == 0xE8,
+                         "call koçanı 5-bayt E8 ile yamalandı (FF15 değil)");
+                int32_t rel = 0;
+                memcpy(&rel, ins.cikti.data() + *h1 + 1, 4);
+                const uint32_t hedef = 0x1011 + 5 + uint32_t(rel);
+                SKONTROL(tramp && hedef >= tramp->va &&
+                             hedef < tramp->va + tramp->vsz,
+                         "E8 hedefi .tramp içinde (trambolin girdisi)");
+                // trambolin gövdesi: FF 25 <slot VA> — slot .iat IAT-dizisinde
+                auto th = yeni.rva_ham(hedef);
+                if (th && tramp) {
+                    SKONTROL(ins.cikti[*th] == 0xFF &&
+                                 ins.cikti[*th + 1] == 0x25,
+                             "trambolin gövdesi FF 25 [slot VA]");
+                    uint32_t slot_va = 0;
+                    memcpy(&slot_va, ins.cikti.data() + *th + 2, 4);
+                    SKONTROL(slot_va >= yeni.goruntu_tabani + ins.iat_bolum_rva,
+                             "trambolin slot VA'sı .iat bölgesinde");
+                }
+                // SONRAKİ TALİMAT DOKUNULMADI (0x1016: B8 44 33 22 11)
+                SKONTROL(ins.cikti[*h1 + 5] == 0xB8 &&
+                             ins.cikti[*h1 + 6] == 0x44 &&
+                             ins.cikti[*h1 + 7] == 0x33 &&
+                             ins.cikti[*h1 + 8] == 0x22 &&
+                             ins.cikti[*h1 + 9] == 0x11,
+                         "koçan sonrası mov eax,imm32 talimatı BOZULMADI");
             }
             auto h2 = yeni.rva_ham(0x1030);
-            if (h2)
-                SKONTROL(ins.cikti[*h2] == 0xFF && ins.cikti[*h2 + 1] == 0x25,
-                         "jmp koçanı FF25 [VA] ile yamalandı");
+            if (h2) {
+                SKONTROL(ins.cikti[*h2] == 0xE9,
+                         "jmp koçanı 5-bayt E9 ile yamalandı (FF25 değil)");
+                SKONTROL(ins.cikti[*h2 + 5] == 0xB9,
+                         "jmp sonrası mov ecx,imm32 ilk baytı BOZULMADI");
+            }
         } catch (const PEHata&) {
             SKONTROL(false, "yamalı çıktı PE olarak çözülemedi");
         }

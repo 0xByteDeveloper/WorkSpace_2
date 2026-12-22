@@ -1956,10 +1956,10 @@ static void test_faz45_livestep() {
         PE32 pe(pe_b);
         LivestepMotor motor;
         motor.gorsel_kur(pe, {});
-        uint32_t k32 = 0;
+        uint64_t k32 = 0;  // [Faz-A.5] ldr_modul_tabani uint64_t imza
         KONTROL(motor.ldr_modul_tabani("kernel32.dll", k32) && k32 != 0,
                 "PEB→Ldr: kernel32.dll DllBase listadan bulundu");
-        uint32_t ntdll = 0;
+        uint64_t ntdll = 0;
         KONTROL(motor.ldr_modul_tabani("ntdll.dll", ntdll) && ntdll != k32,
                 "PEB→Ldr: ntdll.dll ayrı kayıt");
         // modül MZ + PE başlığı + DD[0] gerçek export
@@ -1972,7 +1972,7 @@ static void test_faz45_livestep() {
         motor.bellek_oku(k32 + lfanew, pe_sig, 4);
         KONTROL(pe_sig[0] == 'P' && pe_sig[1] == 'E',
                 "sahte modül gerçek PE imzası taşır");
-        uint32_t opt = k32 + lfanew + 24;
+        uint32_t opt = uint32_t(k32) + lfanew + 24;
         // Tier-0 (denetim livestep-1): NumberOfRvaAndSizes — sıkı PE export
         // okuyucu bu alanı 0 görürse DD dizisini tamamen atlıyordu.
         uint32_t nrva = 0;
@@ -2167,7 +2167,7 @@ static void test_faz45_livestep() {
             KONTROL(motor.gorsel_kur(pe, {}),
                     "Tier-S: x64 hedef UC_MODE_64 ile görsel kurulur");
             // Ldr64: kernel32/ntdll/kernelbase/ucrtbase aranır
-            uint32_t k32 = 0, kbase = 0, ucrt = 0;
+            uint64_t k32 = 0, kbase = 0, ucrt = 0;  // [Faz-A.5] uint64_t
             KONTROL(motor.ldr_modul_tabani("kernel32.dll", k32) && k32 != 0,
                     "Ldr64: kernel32.dll DllBase bulunur");
             KONTROL(motor.ldr_modul_tabani("kernelbase.dll", kbase) &&
@@ -2246,6 +2246,10 @@ namespace vmp_test {
 void faz_a_testleri(const std::string& kok, const KB& kb);
 int faz_a_gecen();
 int faz_a_kalan();
+// Faz-A.5 (ikili denetim): 5-bayt yama taşması + x64 DllBase kesilmesi
+void faz_a5_testleri();
+int faz_a5_gecen();
+int faz_a5_kalan();
 }  // namespace vmp_test
 
 int main(int argc, char** argv) {
@@ -2315,6 +2319,11 @@ int main(int argc, char** argv) {
         vmp_test::faz_a_testleri(kok, kb);
         gecen += vmp_test::faz_a_gecen();
         kalan += vmp_test::faz_a_kalan();
+        // Faz-A.5 (ikili denetim): pe_rebuilder 5-bayt pencere + livestep
+        // x64 DllBase kesilmesi — kırıcı regresyon
+        vmp_test::faz_a5_testleri();
+        gecen += vmp_test::faz_a5_gecen();
+        kalan += vmp_test::faz_a5_kalan();
         entegrasyon(kok, kb);
     } catch (const KBHata& e) {
         KONTROL(false, e.what());

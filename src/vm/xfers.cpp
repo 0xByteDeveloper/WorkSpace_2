@@ -347,6 +347,7 @@ StubEmulatorRapor stublari_siniflandir(
         StubAnaliz a;
         a.xfer_rva = x.rva;
         a.stub_rva = x.stub;
+        a.uzunluk = x.uzunluk;  // [Faz-A.5] kanıtlı talimat uzunluğu geçer
         // durum sıfırla + belleği geri sar
         durum.sayac = 0;
         durum.sinir_asildi = false;

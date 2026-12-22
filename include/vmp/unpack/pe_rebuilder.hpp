@@ -21,6 +21,13 @@ namespace vmp {
 struct CozulmusKocan {
     uint32_t xfer_rva = 0;     // .text içindeki call/jmp konumu
     uint32_t resume_rva = 0;   // k_vm_call dönüş adresi (yama uzunluğu için)
+    /// [Faz-A.5] Aktarım talimatının KANITLI uzunluğu (Zydis çözümlemesinden
+    /// XferKaydi.uzunluk → StubAnaliz.uzunluk). Yama penceresi [xfer_rva,
+    /// xfer_rva+uzunluk) ile SINIRLIDIR; resume_rva ve sonrası (sonraki
+    /// talimat) ile xfer_rva-1 (kanıtsız muhtemel push öneki) DOKUNULMAZ.
+    /// 0 = kanıt yok (k_vm_call için resume-xfer farkından türetilebilir;
+    /// k_vm_jmp için türetilemez → dürüst atlama).
+    uint8_t uzunluk = 0;
     bool jmp_mi = false;       // k_vm_jmp (FF25) | k_vm_call (FF15)
     uint8_t kayit = 0xFF;      // k_vm_mov: hedef yazmaç kodu (0=eax..)
     bool mov_mu = false;
@@ -33,8 +40,11 @@ struct IatInsaaSonuc {
     std::string hata_mesaji;
     Bytes cikti;                 // yeni PE dosyası
     uint32_t iat_bolum_rva = 0;  // yeni .iat bölümü RVA'sı
+    uint32_t trambolin_bolum_rva = 0;  // [Faz-A.5] .tramp RVA'sı (0 = yok)
     int slot_sayisi = 0;
     int yamanan_kocan = 0;
+    int trambolin_kocan = 0;     // [Faz-A.5] E8/E9→trambolin ile yamanan
+    int atlanan_kocan = 0;       // [Faz-A.5] güvenlik kuralıyla atlanan
     std::vector<std::string> notlar;
 };
 

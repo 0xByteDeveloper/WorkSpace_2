@@ -60,6 +60,8 @@ struct StubAnaliz {
     StubSinif sinif = StubSinif::Bilinmiyor;
     uint32_t sp_delta = 0;       // duruş anında yığın farkı (bayt)
     uint32_t resume_rva = 0;     // dönen/kanıtlanan devam RVA'sı
+    uint8_t uzunluk = 0;         // [Faz-A.5] aktarım talimatının Zydis-kanıtlı
+                                 // uzunluğu (XferKaydi'den geçer — yama penceresi)
     uint64_t talimat = 0;        // yürütülen talimat sayısı
     bool tamamlandi = false;     // bütçe içinde SONUÇ çıktı
     std::string durus;           // duruş nedeni (denetim izi)
